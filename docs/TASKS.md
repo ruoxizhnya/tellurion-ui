@@ -59,7 +59,7 @@ verified-by: 2026-11-30 v2.0 门禁立单（P1a `UI-V2-P1A-EVIDENCE-AND-ENV-FAIL
 
 - **① 目标**：把「证据」与「环境失败」两件事在 UI 上如实呈现：run 的三 hash / 数据集身份可查，环境失败与策略失败分列，不混算成功率。
 - **② 上下文（实测）**：六维「未评估」已落地并有否决权（`web/src/components/review/VerdictBars.vue:12,19-21,40-57`），但前端**零消费** `provenance` / `dataset_snapshot_hash` / `run_spec_hash`（grep 零命中；`pages/Evidence.vue:1-20` 是 data 的 `content_hash` 证据查询，不是 run 血缘）；也没有「环境失败」维度。后端读面已可用：`cmd/analysis/handlers_backtest_provenance.go:69-93`。
-- **③ 要求**：① 回测 / 审阅详情展示三 hash 与数据集身份（含是否含数据版本的口径注记，C-2 未裁前只展示不解释）；② verdict 表把「环境失败」单列，与策略失败、未评估分开；③ 空 / 缺值语义明确（未知 ≠ 0）。
+- **③ 要求**：① 回测 / 审阅详情展示三 hash 与数据集身份，按 ODR-075 D2 口径展示数据版本（入 hash；缺失时显示「未登记」而不是空白或 0）；② verdict 表把「环境失败」单列，与策略失败、未评估分开；③ 空 / 缺值语义明确（未知 ≠ 0）。
 - **④ 约束与非目标**：不新增后端端点（只消费 `openapi.yaml` 已冻结读面）；不做业务裁决；不复制 `openapi.yaml`；不变成实时交易操作台。
 - **⑤ 验收**：一条真实 run 的详情页能看到三 hash 与环境失败分类；组件测试 + 破坏验证（把字段改成缺省 ⇒ 显示「未知」而不是空白或 0）。
 - **⑥ 边界**：展示层在本仓；verdict 形状归 `tellurion-agent`；provenance 读面归 `tellurion`。
