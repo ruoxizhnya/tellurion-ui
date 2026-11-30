@@ -1156,6 +1156,12 @@ thresholds: { lines: 64, statements: 63, branches: 49, functions: 59 }
 - **破坏验证**：把 `dataVersionText` 的缺失分支改成返回空串 ⇒ 对应用例红（1 failed / 10 passed）；逐字还原 ⇒ 11 passed。
 - 视觉基线：回测页在无持久化结果时不挂载该面板；`BacktestEngine` 的视觉基线（`backtest.png` / `backtest-tablet.png`）不受影响，本轮**无需重录**。
 
+**补验（2026-11-30 真栈 e2e + 视觉）**
+
+- 隔离栈 `tellurion-next`（根 `docker-compose.yml` + `deploy/compose/isolated-test.override.yml`，`--profile full --profile orchestration-worker`）**10 容器全 healthy**；analysis :8085 / data :8081 / strategy :8090 / analytics :8087 / orchestration :8088 / risk :8089 / broker :8091 / pg :15432；ai-service 走容器网内 :8086（宿主 8086 被另一个会话的 `go run ./cmd/ai` 占用，按 compose `!reset` 临时覆盖只取消宿主发布，不改仓内 compose）。
+- `e2e/tests/backtest-engine.spec.ts` 新增两条**真跑**用例：① 三 hash（`title` 挂完整 64 位）+ 风控「未配置」+ seed + 「数据版本未登记」；② 首次 503 ⇒ 「暂不可用」且不渲染空表，点重试走真读面 200。
+- 视觉新增帧 `backtest-provenance-panel-chromium-win32.png`（route fixture 固定读面）：真跑的 hash/seed 每次不同，像素基线只适合钉展示形状，真读面形状由上面两条 e2e 取证。
+
 ## UI-V2-P1A-ENV-FAILURE-COLUMN · 环境失败与策略失败分列，不混算成功率　✅ 收口（2026-11-30）
 
 > 档 5（v2 门禁）· 来源：v2 目标 §4 + §6 P1b（`FailedTrials` 口径）· 依赖：`tellurion-agent` 的 verdict 载荷里已有 `NumTrials/FailedTrials`（`pkg/ai/validation/aggregate.go:96-216`）
@@ -1176,3 +1182,9 @@ thresholds: { lines: 64, statements: 63, branches: 49, functions: 59 }
 - **破坏验证**：把 `failedTrials` 恒置 0 ⇒ **3 例红**（含「缺失 → 未登记」那条，与账本破坏条件一致）；逐字还原 ⇒ 8 passed。
 - 验证：同批 `npm test` 712 例全绿；`typecheck` / `lint` / `build` / 两个守卫脚本均 EXIT=0。
 - 视觉基线：新行只在调用方传计数时渲染，`MorningBriefing` 不传（dashboard 基线像素不变），ReviewDesk 不在视觉基线集内 ⇒ 本轮**无需重录**。e2e 里对 `verdict-bars` 计数的两条断言（`review-desk.spec.ts:225` / `dashboard.spec.ts:308`）仍成立：失败态渲染的是 `verdict-empty`，不是 `verdict-bars`。
+
+**补验（2026-11-30 真栈 e2e + 视觉）**
+
+- `e2e/tests/review-desk.spec.ts` A-14 用例扩展：3 次尝试里 1 次没跑出结果 ⇒ 「环境失败 1 / 有效试验 2」+「验证不完整」，失败卡「无验证记录」，且 unassessed 否决仍可见（两者互不抵消）。
+- 视觉新增帧 `review-candidate-env-failure-chromium-win32.png`（fixture 固定 run 形状）。
+- **存量红不重录**：`dashboard-mobile` 与 `backtest-tablet` 两张红是 2026-11-13 之前的遗留 —— baseline 最后落盘 `d91c489`（11-12 22:01），而 A-15 晨间简报 `b4eeb9e`（11-13 14:40）只补了桌面帧；diff 内容（旧版「市场概览」vs 现「晨间简报」、侧栏图标集）与本次两个面板无关。按「只重录受本轮改动影响的」纪律不动，另需一张基线刷新单。
