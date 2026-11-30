@@ -457,8 +457,17 @@ test.describe('Visual Regression — Key Pages', () => {
     await fixVolatileApis(page);
     await page.goto('/');
     await page.waitForLoadState('domcontentloaded');
-    await page.waitForSelector('.dashboard-page', { timeout: 15000 }).catch(() => {});
-    await page.waitForTimeout(500);
+    // V-2：等终态，不盲等。简报三块读数落到 fixture 值 + 最近候选渲染完再截图，
+    // 否则慢的那次会在异步数据落地前拍下一张「半渲染」的图。
+    await page.waitForSelector('.dashboard-page', { timeout: 15000 });
+    await expect(page.getByTestId('brief-pending-value')).toHaveText('2', { timeout: 15000 });
+    await expect(page.getByTestId('brief-calibration-note')).toHaveText('n=42');
+    await expect(page.locator('.recent-item')).toHaveCount(3);
+    // 等字体落地再截图：字体 swap 会让容器宽度差 0.5px，卡边抗锯齿跟着抖
+    await page.evaluate(() => document.fonts.ready);
+    await page.mouse.move(0, 0);
+    await page.evaluate(() => window.scrollTo(0, 0));
+    await page.waitForTimeout(300);
     await expect(page).toHaveScreenshot('dashboard-mobile.png');
     await context.close();
   });
@@ -473,8 +482,19 @@ test.describe('Visual Regression — Key Pages', () => {
     await page.waitForSelector('.dashboard-page', { timeout: 15000 });
     await page.locator('[data-nav-path="/backtest"]').click();
     await page.waitForLoadState('domcontentloaded');
-    await page.waitForSelector('.bt-page', { timeout: 20000 }).catch(() => {});
-    await page.waitForTimeout(500);
+    // V-2：历史列表有终态（「N 条记录」或「暂无回测历史」）才截图。
+    // fixture 固定 2 条，等不到就是真挂了，不再用 catch 吞掉超时。
+    await page.waitForSelector('.bt-page', { timeout: 20000 });
+    const history = page.locator('.history-section');
+    await expect(history).toBeVisible({ timeout: 15000 });
+    await expect(history).toContainText('2 条记录', { timeout: 15000 });
+    await expect(history.locator('.n-button:has-text("查看报告")')).toHaveCount(2);
+    // 等字体落地再截图：字体 swap 会让容器宽度差 0.5px，卡边抗锯齿跟着抖
+    await page.evaluate(() => document.fonts.ready);
+    // 悬浮态/滚动位置会带来 1px 级边缘抖动：截图前把指针与滚动归零，别把像素差算进基线
+    await page.mouse.move(0, 0);
+    await page.evaluate(() => window.scrollTo(0, 0));
+    await page.waitForTimeout(300);
     await expect(page).toHaveScreenshot('backtest-tablet.png');
     await context.close();
   });

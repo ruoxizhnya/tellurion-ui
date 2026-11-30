@@ -93,3 +93,61 @@ npm test                       # 同上
 消红顺序是**先对齐选择器/期望，再删 fixme 与登记行**；禁止放宽断言、
 禁止把红改成裸 `skip`。选择器优先 `data-testid`，不靠文案/DOM 位置（重构即碎）。
 当前存量：**0**（AUD-61 已于 2026-11-10 收口，见 `docs/archive/`）。
+
+## 在隔离栈 + 专用库（`tellurion_e2e`）上跑
+
+隔离栈（`tellurion/deploy/compose/isolated-test.override.yml`）默认落在 `tellurion` 库；该库如果
+积了历史同步数据，`data-sync` 的两条会撞主键冲突
+（`row exists with different content for the same primary key: point[0] 600000.SH ohlcv_daily`）——
+这是数据积污，不是代码缺陷。要在干净库上复现/排除，用专用库跑；**仓内 compose 不改**，
+用仓外临时覆盖（`%TEMP%\tellurion-e2e-db.yml`）：
+
+```powershell
+# 1) 在隔离 pg 容器里建专用库
+docker exec tellurion-next-pg-1 psql -U postgres -c "CREATE DATABASE tellurion_e2e"
+
+# 2) 写仓外临时覆盖 %TEMP%\tellurion-e2e-db.yml（内容见下），然后带上它起栈
+$env:RATE_LIMIT_PER_MINUTE='100000'; $env:ORCHESTRATION_URL='http://orchestration:8088'
+# 2a) 先单独起 analysis-service 让 core 迁移跑完（与 worker 同时起会并发跑
+#     migration 023 的 CREATE TYPE，撞 pg_type 唯一键）
+docker compose -p tellurion-next -f docker-compose.yml -f deploy/compose/isolated-test.override.yml -f "$env:TEMP\tellurion-e2e-db.yml" --profile full --profile orchestration-worker up -d --no-deps analysis-service
+# 2b) 再起其余
+docker compose -p tellurion-next -f docker-compose.yml -f deploy/compose/isolated-test.override.yml -f "$env:TEMP\tellurion-e2e-db.yml" --profile full --profile orchestration-worker up -d --wait
+
+# 3) 干净库上跑
+npx playwright test tests/data-sync.spec.ts
+```
+
+临时覆盖只改库名/DSN，其余继承隔离层与根 compose：
+
+```yaml
+services:
+  ai-service:
+    ports: !reset []
+    environment:
+      DATABASE_DATABASE: tellurion_e2e
+  analysis-service:
+    environment:
+      DATABASE_DATABASE: tellurion_e2e
+  worker:
+    environment:
+      DATABASE_DATABASE: tellurion_e2e
+  data-service:
+    environment:
+      DATABASE_URL: postgres://postgres:postgres@pg:5432/tellurion_e2e?sslmode=disable
+  risk:
+    environment:
+      RISK_DATABASE_URL: postgres://postgres:postgres@pg:5432/tellurion_e2e?sslmode=disable
+  strategy:
+    environment:
+      STRATEGY_DATABASE_URL: postgres://postgres:postgres@pg:5432/tellurion_e2e?sslmode=disable
+  analytics:
+    environment:
+      ANALYTICS_DATABASE_DSN: postgres://postgres:postgres@pg:5432/tellurion_e2e?sslmode=disable
+  orchestration:
+    environment:
+      ORCHESTRATION_DSN: postgres://postgres:postgres@pg:5432/tellurion_e2e?sslmode=disable
+```
+
+注意：干净库没有行情/策略夹具，跑 `backtest-engine` / `review-desk` 这类用例前要先补种子
+（回测、血缘、审阅台都需要真实 run）；`data-sync` 自己会同步数据，是唯一能在空库上跑绿的一组。
