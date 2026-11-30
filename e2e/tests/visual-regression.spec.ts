@@ -305,12 +305,30 @@ test.describe('Visual Regression — Key Pages', () => {
     await page.route('**/api/backtest/bt-visual-001/provenance**', (route) =>
       route.fulfill({ contentType: 'application/json', body: JSON.stringify(provenance) }),
     );
+    // W6：监控读面也是独立接口。持久化 fixture 没有内存态监控证据 ⇒ 读面回
+    // monitor_unavailable；界面必须显示「未评估」而不是一屏 0。固定它，避免像素帧
+    // 依赖后端有没有这次运行的监控结论。
+    await page.route('**/api/backtest/bt-visual-001/monitor**', (route) =>
+      route.fulfill({
+        contentType: 'application/json',
+        body: JSON.stringify({
+          backtest_id: 'bt-visual-001',
+          status: 'monitor_unavailable',
+          unavailable: ['persisted_run_has_no_monitor_evidence'],
+        }),
+      }),
+    );
 
     await page.goto('/backtest?id=bt-visual-001');
     const panel = page.getByTestId('provenance-panel');
     await expect(panel).toBeVisible({ timeout: 15000 });
     await expect(panel.getByTestId('prov-data-version')).toHaveText('数据版本未登记');
     await expect(panel.getByTestId('prov-seed')).toContainText('42');
+    // W6：监控读面回 monitor_unavailable ⇒ 面板写「未评估」，不渲染数值格子
+    const monitor = page.getByTestId('monitor-panel');
+    await expect(monitor).toBeVisible({ timeout: 15000 });
+    await expect(monitor.getByTestId('monitor-status')).toHaveText('未评估');
+    await expect(monitor.getByTestId('monitor-regime-fallbacks')).toHaveCount(0);
     await page.waitForTimeout(300);
     await expect(panel).toHaveScreenshot('backtest-provenance-panel.png');
   });

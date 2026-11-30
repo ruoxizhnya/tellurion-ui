@@ -105,6 +105,9 @@
         <!-- UI-V2-P1A-PROVENANCE-DISPLAY：这次结果是怎么来的（读 core 的血缘读面）。
              只在有持久化 id 时挂载 —— 没有 id 就没有可查的运行；failed 的运行不写留痕。 -->
         <ProvenancePanel v-if="result.id" :run-id="result.id" />
+        <!-- W6 前端支撑：run 级监控结论（未评估 / 回退态 / 两窗对照 / 证据入口）。
+             同样是独立读面，只有持久化 id 才挂载。 -->
+        <MonitorPanel v-if="result.id" :run-id="result.id" />
       </template>
     </div>
 
@@ -144,6 +147,7 @@ import EquityChart from '@/components/backtest/EquityChart.vue'
 import TradeTable from '@/components/backtest/TradeTable.vue'
 import DetailMetrics from '@/components/backtest/DetailMetrics.vue'
 import ProvenancePanel from '@/components/backtest/ProvenancePanel.vue'
+import MonitorPanel from '@/components/backtest/MonitorPanel.vue'
 import BacktestHistory from '@/components/backtest/BacktestHistory.vue'
 import BacktestProgress from '@/components/backtest/BacktestProgress.vue'
 import { useAsyncBacktest } from '@/composables/useAsyncBacktest'
