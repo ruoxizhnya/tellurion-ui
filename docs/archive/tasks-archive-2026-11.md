@@ -34,6 +34,8 @@
 | UI-CI-COVERAGE | 前端覆盖率门：实测 66.50/65.65/51.60/61.35，门 = 下浮 2 点（64/63/49/59），CI Coverage gate + artifact；破坏验证 EXIT=1 | 2026-11-13 | 本批 | [原文](#UI-CI-COVERAGE) |
 | UI-FACTOR-RESEARCH-LABEL | `/factors` 标签三处统一为「因子证据（已退役）」，路由不变；5 张含侧栏基线逐张确认后重录 | 2026-11-13 | 本批 | [原文](#UI-FACTOR-RESEARCH-LABEL) |
 | UI-PAGE-INVENTORY | ARCHITECTURE §3.1 拆为页面全集（20 行）+ 增量登记；`scripts/check-page-inventory.mjs` 三方一致 + 链接检查，接入 CI | 2026-11-13 | 本批 | [原文](#UI-PAGE-INVENTORY) |
+| UI-V2-P1A-PROVENANCE-DISPLAY | run 血缘展示（三 hash / 数据集身份 / 数据版本状态） | 2026-11-30 | 见正文 | [原文](#UI-V2-P1A-PROVENANCE-DISPLAY) |
+| UI-V2-P1A-ENV-FAILURE-COLUMN | 环境失败与策略失败分列，不混算成功率 | 2026-11-30 | 见正文 | [原文](#UI-V2-P1A-ENV-FAILURE-COLUMN) |
 
 ---
 
@@ -1126,3 +1128,51 @@ thresholds: { lines: 64, statements: 63, branches: 49, functions: 59 }
 破坏 2 的还原方式为**删除临时追加行**（不是整文件覆盖），复核 `git diff --stat` 为 `+43/-1`，即只有本条预期的 §3.1 改动，无夹带。
 
 **边界**：改 `docs/ARCHITECTURE.md`、`scripts/check-page-inventory.mjs`（新增）、`.github/workflows/ci.yml`、`docs/TASKS.md` + 本归档；**未改任何页面实现**，20 个 `.vue` 文件零改动。
+
+---
+
+## UI-V2-P1A-PROVENANCE-DISPLAY · run 血缘展示（三 hash / 数据集身份 / 数据版本状态）　✅ 收口（2026-11-30）
+
+> 档 5（v2 门禁）· 来源：v2 目标 §4 · 依赖：无（后端读面已具备）
+
+- **① 目标**：run 详情页如实展示「这次结果是怎么来的」：三 hash、数据集身份、数据版本状态、`seed` 可见且可复制。
+- **② 上下文（实测）**：前端**零消费** `provenance` / `dataset_snapshot_hash` / `run_spec_hash`（grep 零命中）；`pages/Evidence.vue:1-20` 是 data 的 `content_hash` 证据查询，**不是** run 血缘。后端读面已可用：`cmd/analysis/handlers_backtest_provenance.go:69-93`（200 / 404 / 503 三态）。
+- **③ 要求**：① 详情页新增「血缘」区，字段：`dataset_snapshot_hash`、`run_spec_hash`、`result_hash`、`seed`、票池区间 / 频率 / 复权口径、`data_version`；② `data_version` 缺失时显示「数据版本未登记」（按 ODR-075 D2），**不得**显示空、0 或「-」冒充已知值；③ 三 hash 可一键复制，长值截断显示；④ 503 `provenance_unavailable` 显示为「暂不可用」并可重试，不显示空表。
+- **④ 约束与非目标**：不新增后端端点（只消费 `openapi.yaml` 已冻结读面）；不做业务裁决；不复制 `openapi.yaml` 类型；不展示与血缘无关的指标。
+- **⑤ 验收**（可机械执行）：① 组件测试 `npm run test -- verdict|provenance`（或既有 vitest 命令）中新增用例 `ProvenancePanel.spec` 三条：全字段渲染 / `data_version` 缺失显示「未登记」/ 503 显示「暂不可用」；② `node scripts/check-page-inventory.mjs` 与 `node scripts/check-design-docs.mjs` 仍为 0；③ 破坏验证：把 `data_version` 改成空串 fixture ⇒ 第二条用例红（显示空白而非「未登记」）。
+- **⑥ 边界**：展示层在本仓；provenance 读面归 `tellurion`；数据版本语义归 `tellurion-data`。
+
+**落地（2026-11-30）**
+
+- 新增 `web/src/api/provenance.ts`：`getRunProvenance(id)` 读 `GET /api/backtest/{id}/provenance`；类型照 core `BacktestProvenance`（15 键）手写，不复制 openapi（ADR-0001）。
+- 新增 `web/src/components/backtest/ProvenancePanel.vue`，挂在 `pages/BacktestEngine.vue` 结果区（仅持久化运行、非 `failed`）；三 hash 截断显示 + 点击复制完整值，`seed` / `data_version` 同样可复制。
+- **口径订正（按实际读面，不硬套立单假设）**：
+  1. 账本写的 `result_hash` 在读面上**不存在**；X0 三 hash = `run_spec_hash` / `dataset_snapshot_hash` / `risk_rules_hash`（`cmd/analysis/handlers_backtest_provenance.go:50-66`、core `openapi.yaml` `BacktestProvenance`）。
+  2. 票池区间 / 频率 / 复权口径**不单列**——它们编码在 `dataset_snapshot_hash` 里（`pkg/backtest/provenance.go:274-291`）；面板写明这一点，前端不反推分量。
+  3. 读面今天**没有** `data_version` 列（core `CORE-V2-P1A-DATA-VERSION-WIRING` 未落地），面板按 ODR-075 D2 显示「数据版本未登记」，不写 0 / 空白；core 把该字段送上来后无需改 UI。
+  4. core 无 `provenance_unavailable` 码（503 只出现在读面未接线时）；所有 5xx / 网络失败统一按「暂不可用」+ 重试处理，409 / 404 / 500 各有具名说法，**不渲染空表**。
+- 用例：`ProvenancePanel.test.ts` **11 例**（全字段 / `data_version` 缺失 / 503 重试 / 409 未收尾 / 404 两义 / 500 完整性 / 网络错误 / 可空列 / 复制完整值 / 剪贴板失败 / runId 为空）+ `api/provenance.test.ts` 1 例。文件名沿用仓内 `.test.ts` 约定（vitest include 同时覆盖 `.spec`），判据按三条验收场景落实。
+- 验证（真实命令 / 真实退出码）：`npm test` **60 文件 / 712 例全绿**；`npm run typecheck` EXIT=0；`npm run lint` 0 error；`npm run build` EXIT=0；`node scripts/check-page-inventory.mjs` / `node scripts/check-design-docs.mjs` 均 EXIT=0；覆盖率 `ProvenancePanel.vue` 93.54 stmts / 89.25 branch / 94.31 lines，`api/provenance.ts` 100%。
+- **破坏验证**：把 `dataVersionText` 的缺失分支改成返回空串 ⇒ 对应用例红（1 failed / 10 passed）；逐字还原 ⇒ 11 passed。
+- 视觉基线：回测页在无持久化结果时不挂载该面板；`BacktestEngine` 的视觉基线（`backtest.png` / `backtest-tablet.png`）不受影响，本轮**无需重录**。
+
+## UI-V2-P1A-ENV-FAILURE-COLUMN · 环境失败与策略失败分列，不混算成功率　✅ 收口（2026-11-30）
+
+> 档 5（v2 门禁）· 来源：v2 目标 §4 + §6 P1b（`FailedTrials` 口径）· 依赖：`tellurion-agent` 的 verdict 载荷里已有 `NumTrials/FailedTrials`（`pkg/ai/validation/aggregate.go:96-216`）
+
+- **① 目标**：审阅 / 验证结果页把「环境失败」单列，与「策略失败」「未评估」三者互不混算，成功率的分母与分子都可解释。
+- **② 上下文（实测）**：六维「未评估」已落地并有否决权（`web/src/components/review/VerdictBars.vue:12,19-21,40-57`），但**没有**环境失败维度；ui 现有类型是 agent verdict 的手工复刻（`api/explore.ts:78-93`），`NumTrials/FailedTrials` 未展示。
+- **③ 要求**：① 新增一行「环境失败」计数（取自 `FailedTrials`，与 `NumTrials` 并列），并给出「有效试验数 = NumTrials − FailedTrials」；② 环境失败 > 0 时该策略不得显示为「已验证通过」，显示为「验证不完整」；③ 未评估维（`unassessed`）继续有否决权，三者视觉互斥、文案不重叠；④ 空数据语义：无 verdict 显示「无验证记录」，不显示 0。
+- **④ 约束与非目标**：不改后端、不重算 verdict、不做策略去留建议；不把环境失败合并进「策略失败」。
+- **⑤ 验收**（可机械执行）：① 用例 `VerdictBars.spec` 新增三条：`FailedTrials>0` 显示「验证不完整」且不显示通过；`unassessed` 仍否决；无 verdict 显示「无验证记录」；② 破坏验证：把 `FailedTrials` 恒置 0 ⇒ 第二条用例红；③ 现有 6 个 review 相关用例保持绿。
+- **⑥ 边界**：展示层与类型映射在本仓；verdict 计算归 `tellurion-agent`；门禁采用/拒绝归门禁记录。
+
+**落地（2026-11-30）**
+
+- `VerdictBars.vue` 新增试验分账行：试验 / 环境失败 / 有效试验并列；`failed_trials > 0` ⇒ 「验证不完整」，`= 0` ⇒ 「验证完整」，缺失 ⇒ 「未登记」；无 verdict ⇒ 「无验证记录」（不画六维、不写 0）。`unassessed` 否决提示原样保留，两者互不抵消。
+- **口径订正（如实，且不造假数）**：账本称「agent verdict 载荷已有 `NumTrials/FailedTrials`」，实测**不成立**——`validation.Verdict` 只有六维 / 质疑 / 因果（`pkg/ai/validation/aggregate.go:57-90`），`AttemptView` 只带 `num_trials`、**没有 `failed_trials`**（`cmd/ai/handlers_explore.go:178-193`、agent `docs/api-schema.md:89`）。本仓不改后端，故：① `Verdict` 类型保留可选 `num_trials/failed_trials` 入口（读面补字段后组件零改动）；② `ReviewDesk` 按**同一语义**从 `attempts` 现算「本次运行」口径——没跑出可评价结果的尝试 = 环境失败，其余 = 有效试验；三数自洽（有效 + 环境失败 = 试验总数），刻意不与后端累计 `num_trials` 混算（那含重启前失败，UI 看不到）。
+- **跨仓缺口 / 切换条件**：agent 在 `AttemptView.verdict`（或 AttemptView）暴露 `failed_trials`（含重启前累积失败）后，把 `ReviewDesk` 的来源切到读面累计口径，另立单；届时本组件无需改动。
+- 用例：`VerdictBars.test.ts` +4 例（`failed_trials>0` 显示「验证不完整」且全文无「通过」/ 缺失写「未登记」不写 0 / 无 verdict「无验证记录」/ 环境失败与 `unassessed` 否决并存），原 4 例保持绿（合计 8 例）。
+- **破坏验证**：把 `failedTrials` 恒置 0 ⇒ **3 例红**（含「缺失 → 未登记」那条，与账本破坏条件一致）；逐字还原 ⇒ 8 passed。
+- 验证：同批 `npm test` 712 例全绿；`typecheck` / `lint` / `build` / 两个守卫脚本均 EXIT=0。
+- 视觉基线：新行只在调用方传计数时渲染，`MorningBriefing` 不传（dashboard 基线像素不变），ReviewDesk 不在视觉基线集内 ⇒ 本轮**无需重录**。e2e 里对 `verdict-bars` 计数的两条断言（`review-desk.spec.ts:225` / `dashboard.spec.ts:308`）仍成立：失败态渲染的是 `verdict-empty`，不是 `verdict-bars`。
