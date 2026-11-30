@@ -38,7 +38,8 @@ BacktestEngine 页面
 │   ├── 指标卡片 (MetricsCards)
 │   ├── 权益曲线图 (EquityChart)
 │   ├── 交易明细表 (TradeTable)
-│   └── 详细指标 (DetailMetrics)
+│   ├── 详细指标 (DetailMetrics)
+│   └── 血缘 (ProvenancePanel) — 仅持久化运行；读 GET /api/backtest/{id}/provenance
 ├── 空状态提示
 ├── 错误提示
 └── 历史记录 (BacktestHistory)
@@ -186,6 +187,25 @@ interface BacktestResult {
 | 出场价 | 85px | 保留 2 位小数 |
 | 数量 | 65px | - |
 | PnL | 90px | 带颜色（绿/红） |
+
+### 4.5 ProvenancePanel（血缘，UI-V2-P1A-PROVENANCE-DISPLAY）
+
+结果有持久化 `id` 时在指标区下方出现，回答「这次结果是怎么来的」。字段**照读** core 的
+`BacktestProvenance` 读面（15 键），前端不推算、不拆解：
+
+| 区块 | 字段 | 缺失时怎么写 |
+|---|---|---|
+| 三 hash | `dataset_snapshot_hash` / `run_spec_hash` / `risk_rules_hash` | 空串 → 「未配置」（风控）；长值截断显示、点击复制完整值 |
+| 身份 | `strategy_ref` / `artifact_hash` / `version_hash` / `params_hash` | 「未登记」/「无独立字节码」/「未提供」 |
+| 数据版本 | `data_version`（读面尚未提供，见 ODR-075 D2） | 「数据版本未登记」——**不写 0、不写空白** |
+| 执行口径 | `kernel` / `engine_version` / `fill_timing` | 「未登记」 |
+| 结论 | `result_status`（K9 三值） | 「未收尾」 |
+| 留痕时间 | `created_at` | 「未登记」 |
+
+数据集身份（票池 / 区间 / 频率 / 复权口径）编码在 `dataset_snapshot_hash` 里，读面不单列，
+面板上写明这一点，不在前端反推成分量。三态错误各有说法：`409 provenance_not_ready`=尚未收尾、
+`404 provenance_not_found`=从未产出血缘、`500 provenance_missing`=完整性异常；5xx / 网络
+=「暂不可用」并给重试按钮，**不渲染字段全空的表格**（空表会被读成「血缘就是这样」）。
 
 ---
 

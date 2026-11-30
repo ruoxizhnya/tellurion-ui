@@ -106,6 +106,7 @@ async function render() {
           EquityChart: true,
           TradeTable: true,
           DetailMetrics: true,
+          ProvenancePanel: true,
           BacktestHistory: true,
           BacktestProgress: true,
         },

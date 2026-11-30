@@ -1,7 +1,7 @@
 ---
 status: active
 last-verified: 2026-11-12
-verified-by: 2026-11-12 `UI-COPILOT-GATE-SURFACE` a 腿：`web/src/api/strategy.ts` 新增 promote 调用（登录者本人 JWT + `X-Actor`，不用 service token、不代调），消费面表补齐该端点与拒绝口径。此前：2026-11-12 `UI-FACTOR-CITATION-RETIRED`：删除 `web/src/api/factor.ts`（其唯一端点 `GET /api/factors/:name` 已于 2026-11-11 退役为 410 `factor_http_surface_retired`，ADR-037），消费面表同步划除。此前：代码-文档对齐审计（2026-11-11）：逐模块复核 `web/src/api/*.ts` 的实际 URL；`/api/backtest`、`/api/ohlcv`、`/api/datasource/*`、`/api/sync/*`、`/api/explore`、`/api/copilot` 均在 core `openapi.yaml` 有条目；`/api/runs` 仍无消费代码。此前：功能边界固化（三份契约：db / api / dataflow，2026-10-22）
+verified-by: 2026-11-30 UI-V2-P1A-PROVENANCE-DISPLAY：`provenance.ts` 新增血缘读面消费（X0 三 hash / seed / 执行口径 / K9 结论；`data_version` 读面未提供时显示「未登记」，不补 0）。此前：2026-11-12 `UI-COPILOT-GATE-SURFACE` a 腿：`web/src/api/strategy.ts` 新增 promote 调用（登录者本人 JWT + `X-Actor`，不用 service token、不代调），消费面表补齐该端点与拒绝口径。此前：2026-11-12 `UI-FACTOR-CITATION-RETIRED`：删除 `web/src/api/factor.ts`（其唯一端点 `GET /api/factors/:name` 已于 2026-11-11 退役为 410 `factor_http_surface_retired`，ADR-037），消费面表同步划除。此前：代码-文档对齐审计（2026-11-11）：逐模块复核 `web/src/api/*.ts` 的实际 URL；`/api/backtest`、`/api/ohlcv`、`/api/datasource/*`、`/api/sync/*`、`/api/explore`、`/api/copilot` 均在 core `openapi.yaml` 有条目；`/api/runs` 仍无消费代码。此前：功能边界固化（三份契约：db / api / dataflow，2026-10-22）
 ---
 
 # API Schema — tellurion-ui
@@ -21,6 +21,7 @@ verified-by: 2026-11-12 `UI-COPILOT-GATE-SURFACE` a 腿：`web/src/api/strategy.
 | `client.ts` | — | 统一 fetch：baseURL、超时、错误规范化、token 注入 |
 | `auth.ts` / `authToken.ts` | `/api/auth` | 登录 / 刷新 / 当前用户 |
 | `backtest.ts` | 现状：`/api/backtest`、`/api/ohlcv`；目标：`/api/runs`（orchestration 契约，尚无消费代码） | 提交回测、查进度、取结果、取 OHLCV 行情 |
+| `provenance.ts` | `/api/backtest/{id}/provenance` | run 血缘（X0 三 hash：`run_spec_hash` / `dataset_snapshot_hash` / `risk_rules_hash` + `seed` + 执行口径 + K9 结论）。字段语义归 core `BacktestProvenance`，可空列显式 `null`；`data_version` 读面尚未提供（ODR-075 D2，core 填进 `dataset_snapshot_hash` 后才有值），UI 显示「数据版本未登记」，不补 0。三态错误码：`409 provenance_not_ready` / `404 provenance_not_found` / `500 provenance_missing` |
 | `strategy.ts` | `/api/strategies`；promote：`POST /api/strategies/{id}/versions/{hash}/promote` | 策略列表 / 版本 / 选择；promote 走**登录者本人**的 JWT（`Authorization: Bearer …`），并必带 `X-Actor: <用户名>` 进审计。拒绝口径：无/坏 token `401`、角色不足 `403`、路由未开通 `404`、状态机不符 `409`、缺 `X-Actor` `400 actor_required` |
 | ~~`factor.ts`~~ | ~~`/api/factors`~~ | **已删除（2026-11-12）**：`GET /api/factors/:name` 于 2026-11-11 退役为 `410 factor_http_surface_retired`（ADR-037），本仓无消费；`/factors` 页保留为退役说明页 |
 | `market.ts` | `/api/market` | 行情与标的 |
@@ -34,6 +35,7 @@ verified-by: 2026-11-12 `UI-COPILOT-GATE-SURFACE` a 腿：`web/src/api/strategy.
 
 ### 关键的跨仓语义（必须与后端一致）
 
+- **`/api/backtest/{id}/provenance`（血缘）**：只读展示，前端不做推算。`dataset_snapshot_hash` 已编码票池 / 区间 / 频率 / 复权口径（读面不单列，UI 不反推）；`risk_rules_hash` 空串 = 未配置；`seed` 的 0 是真实种子；`result_status` 非终态为 `null`。5xx / 网络失败显示「暂不可用」并可重试，**不得**把读面失败画成字段全空的血缘表。
 - **SSE**：本仓唯一 EventSource 是 `stores/sync.ts` 的 `/api/sync/jobs/{id}/progress` 进度流，事件名 `progress` / `complete`，payload 与 `GET /api/sync/jobs/{id}` 同形状。explore 侧无 SSE 消费（`explore.ts` 走轮询 `GET /api/explore/runs/{id}`）。
 - **异步 job**：`copilot/generate`、`sensitivity`、`montecarlo` 都是"提交返回 id → 轮询 / 事件"，前端不许假设同步返回。
 - **`/api/stocks/count`（票池读数）**：`count` 含已退市且等于 `by_status` 各档之和；要在市数取 `by_status.active`，**不许**在前端拿 `count` 减退市数反推（同一概念两处真相）。

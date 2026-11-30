@@ -102,6 +102,9 @@
         />
         <TradeTable v-if="showTrades && safeTrades.length > 0" :trades="safeTrades" />
         <DetailMetrics :metrics="safeMetrics" />
+        <!-- UI-V2-P1A-PROVENANCE-DISPLAY：这次结果是怎么来的（读 core 的血缘读面）。
+             只在有持久化 id 时挂载 —— 没有 id 就没有可查的运行；failed 的运行不写留痕。 -->
+        <ProvenancePanel v-if="result.id" :run-id="result.id" />
       </template>
     </div>
 
@@ -140,6 +143,7 @@ import MetricsCards from '@/components/backtest/MetricsCards.vue'
 import EquityChart from '@/components/backtest/EquityChart.vue'
 import TradeTable from '@/components/backtest/TradeTable.vue'
 import DetailMetrics from '@/components/backtest/DetailMetrics.vue'
+import ProvenancePanel from '@/components/backtest/ProvenancePanel.vue'
 import BacktestHistory from '@/components/backtest/BacktestHistory.vue'
 import BacktestProgress from '@/components/backtest/BacktestProgress.vue'
 import { useAsyncBacktest } from '@/composables/useAsyncBacktest'
