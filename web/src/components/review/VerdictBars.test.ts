@@ -78,3 +78,58 @@ describe('VerdictBars（A-14 断言 1）', () => {
     expect(w.find('[data-testid="verdict-bars"]').exists()).toBe(false)
   })
 })
+
+describe('VerdictBars（UI-V2-P1A-ENV-FAILURE-COLUMN）', () => {
+  it('环境失败 > 0：单列计数 + 有效试验数，结论写「验证不完整」而不是通过', () => {
+    const w = mount(VerdictBars, {
+      props: { verdict: verdict(), numTrials: 10, failedTrials: 3 },
+    })
+
+    expect(w.find('[data-testid="verdict-env-failed"]').text()).toContain('3')
+    expect(w.find('[data-testid="verdict-effective"]').text()).toContain('7')
+    expect(w.find('[data-testid="verdict-incomplete"]').text()).toBe('验证不完整')
+
+    // 「环境失败」不是「策略失败」，更不是通过 —— 这三个词不得混用
+    const text = w.text()
+    expect(text).not.toContain('已验证通过')
+    expect(text).not.toContain('通过')
+  })
+
+  it('环境失败计数缺失：显式写「未登记」，不拿 0 冒充已知值', () => {
+    const w = mount(VerdictBars, { props: { verdict: verdict(), numTrials: 10 } })
+
+    const env = w.find('[data-testid="verdict-env-failed"]')
+    expect(env.exists()).toBe(true)
+    expect(env.text()).toContain('未登记')
+    expect(env.text()).not.toContain('0')
+    // 分子未知时，有效试验数也不许算（10 − 猜的失败数 是编出来的）
+    expect(w.find('[data-testid="verdict-effective"]').text()).toContain('未登记')
+    expect(w.find('[data-testid="verdict-incomplete"]').exists()).toBe(false)
+  })
+
+  it('无 verdict：显示「无验证记录」，不画六维条也不写 0', () => {
+    const w = mount(VerdictBars, { props: { verdict: null } })
+
+    const empty = w.find('[data-testid="verdict-no-record"]')
+    expect(empty.exists()).toBe(true)
+    expect(empty.text()).toContain('无验证记录')
+    expect(w.findAll('[data-testid^="verdict-fill-"]')).toHaveLength(0)
+    expect(w.text()).not.toContain('0.00')
+  })
+
+  it('有环境失败时未评估维仍否决：两者互不抵消', () => {
+    const w = mount(VerdictBars, {
+      props: {
+        verdict: verdict({
+          dimensions: { statistical: 0.8, economic: 0.6, robustness: 0.9 },
+          unassessed: ['robustness', 'bias', 'redundancy', 'causal'],
+        }),
+        numTrials: 6,
+        failedTrials: 2,
+      },
+    })
+
+    expect(w.find('[data-testid="verdict-veto"]').exists()).toBe(true)
+    expect(w.find('[data-testid="verdict-incomplete"]').exists()).toBe(true)
+  })
+})

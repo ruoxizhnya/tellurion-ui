@@ -39,6 +39,18 @@ export interface Verdict {
   challenges: Challenge[]
   /** 只对最终候选做（一次模型调用不便宜），其余尝试为 undefined */
   causal?: CausalResult | null
+  /**
+   * 试验分账（UI-V2-P1A-ENV-FAILURE-COLUMN）。
+   *
+   * 语义来自 agent 的聚合输入（`validation.Proposal` 的 `num_trials` /
+   * `failed_trials`）：`num_trials` 含失败，`failed_trials` 是其中**没跑出可评价
+   * 结果**的次数（环境 / 执行失败），不是"策略表现差"。
+   *
+   * 2026-11-30 实测：AttemptView 的 verdict 载荷**尚未**带出这两个字段，所以这里
+   * 是可选——缺席即未知，界面写「未登记」，绝不补 0（补 0 会把"不知道"说成"零失败"）。
+   */
+  num_trials?: number
+  failed_trials?: number
 }
 
 export const DIMENSION_LABELS: Record<string, string> = {

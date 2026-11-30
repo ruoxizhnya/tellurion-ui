@@ -108,7 +108,11 @@
             <n-text depth="3" style="font-size: 11px">因果强度 {{ row.causal.toFixed(2) }}</n-text>
             <n-text depth="3" style="font-size: 11px">综合分 {{ row.score.toFixed(2) }}</n-text>
           </n-space>
-          <VerdictBars :verdict="verdictFor(row.attempt)" />
+          <VerdictBars
+            :verdict="verdictFor(row.attempt)"
+            :num-trials="attempts.length"
+            :failed-trials="envFailures"
+          />
           <div v-if="groupedChallenges(row.attempt).length" class="challenge-groups" data-testid="challenge-groups">
             <div
               v-for="group in groupedChallenges(row.attempt)"
@@ -280,6 +284,16 @@ const attempts = computed<AttemptView[]>(() =>
   orderAttemptsBySeq(status.value?.attempts ?? []),
 )
 const ranked = computed(() => rankAttempts(attempts.value))
+
+/**
+ * 试验分账（UI-V2-P1A-ENV-FAILURE-COLUMN，本次运行口径）。
+ *
+ * 读面今天不送 `failed_trials`（AttemptView.verdict 没这个字段），所以按**同一语义**
+ * 从 attempts 现算：没跑出可评价结果的尝试 = 环境失败，跑出结果的 = 有效试验。
+ * 三数自洽（有效 + 环境失败 = 试验总数）；刻意不与后端累计 `num_trials` 混算 ——
+ * 那个数含重启前的历史尝试，UI 看不到它们的失败数，混用会算出一个编出来的分母。
+ */
+const envFailures = computed(() => attempts.value.filter((a) => !a.ok).length)
 
 const adoptOpen = ref(false)
 const adoptTarget = ref<AttemptView | null>(null)
