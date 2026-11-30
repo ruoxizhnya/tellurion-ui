@@ -53,28 +53,42 @@ export interface WalkForwardWindow {
   test_end: string
   train_result?: BacktestResultLite
   test_result?: BacktestResultLite
-  train_sharpe: number
-  test_sharpe: number
-  test_return: number
-  test_max_drawdown: number
-  oos_vs_train: number
+  /**
+   * 指标为 `null` 表示「未定义」（不是 0）。后端会把非有限值（NaN/Inf，例如
+   * train_sharpe ≈ 0 时的 oos_vs_train）导出成 null，并在 undefined_metrics
+   * 里写明原因；不得把 null 当 0 展示。
+   */
+  train_sharpe: number | null
+  test_sharpe: number | null
+  test_return: number | null
+  test_max_drawdown: number | null
+  oos_vs_train: number | null
+  undefined_metrics?: UndefinedMetric[]
+}
+
+/** 后端对「指标未定义」的显式说明（`CORE-WALKFORWARD-REPORT-NONFINITE`）。 */
+export interface UndefinedMetric {
+  metric: string
+  reason: string
 }
 
 export interface WalkForwardReport {
   strategy_id: string
   universe: string
   windows: WalkForwardWindow[]
-  avg_test_sharpe: number
-  avg_test_return: number
-  avg_test_max_drawdown: number
-  avg_degradation: number
-  pass_rate: number
+  /** 同上：null = 未定义，看 undefined_metrics 的原因。 */
+  avg_test_sharpe: number | null
+  avg_test_return: number | null
+  avg_test_max_drawdown: number | null
+  avg_degradation: number | null
+  pass_rate: number | null
   overall_pass: boolean
-  std_test_sharpe: number
-  std_degradation: number
-  overfit_score: number
-  prob_no_overfit: number
-  stability_score: number
+  std_test_sharpe: number | null
+  std_degradation: number | null
+  overfit_score: number | null
+  prob_no_overfit: number | null
+  stability_score: number | null
+  undefined_metrics?: UndefinedMetric[]
 }
 
 /** POST /api/walkforward（同步计算；失败由调用方展示错误态）。 */

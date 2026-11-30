@@ -67,11 +67,19 @@
             <span v-if="wfError" class="error-text" data-testid="wf-error">{{ wfError }}</span>
           </n-space>
           <div v-if="wfReport" class="report" data-testid="wf-report">
+            <n-alert
+              v-if="wfReport.undefined_metrics?.length"
+              type="warning"
+              :bordered="false"
+              data-testid="wf-undefined"
+            >
+              以下指标未定义（不是 0）：{{ undefinedMetricText(wfReport.undefined_metrics) }}
+            </n-alert>
             <n-grid :cols="5" :x-gap="12">
-              <n-gi><n-statistic label="平均 test Sharpe" :value="wfReport.avg_test_sharpe" :precision="3" /></n-gi>
-              <n-gi><n-statistic label="平均 test 收益" :value="wfReport.avg_test_return" :precision="4" /></n-gi>
-              <n-gi><n-statistic label="平均最大回撤" :value="wfReport.avg_test_max_drawdown" :precision="4" /></n-gi>
-              <n-gi><n-statistic label="通过率" :value="wfReport.pass_rate" :precision="3" /></n-gi>
+              <n-gi><n-statistic label="平均 test Sharpe" :value="stat(wfReport.avg_test_sharpe)" :precision="3" /></n-gi>
+              <n-gi><n-statistic label="平均 test 收益" :value="stat(wfReport.avg_test_return)" :precision="4" /></n-gi>
+              <n-gi><n-statistic label="平均最大回撤" :value="stat(wfReport.avg_test_max_drawdown)" :precision="4" /></n-gi>
+              <n-gi><n-statistic label="通过率" :value="stat(wfReport.pass_rate)" :precision="3" /></n-gi>
               <n-gi>
                 <n-statistic label="整体">
                   <n-tag :type="wfReport.overall_pass ? 'success' : 'warning'" size="small">
@@ -195,6 +203,7 @@ import {
   type BatchReport,
   type BatchResult,
   type BatchTask,
+  type UndefinedMetric,
   type WalkForwardReport,
   type WalkForwardWindow,
 } from '@/api/walkforward'
@@ -409,8 +418,22 @@ const batchColumns: DataTableColumns<BatchResult> = [
   { title: '错误', key: 'error', ellipsis: { tooltip: true }, render: (row) => row.error || '—' },
 ]
 
-function fmt(v: number | undefined | null): string {
-  return v === undefined || v === null ? '—' : v.toFixed(4)
+/**
+ * 未定义（null）与「没有这个值」（undefined）必须分开：前者是后端点名的
+ * 「指标未定义」，后者是这一格本来就没有读数。
+ */
+function fmt(v: number | null | undefined): string {
+  if (v === null) return '未定义'
+  return v === undefined ? '—' : v.toFixed(4)
+}
+
+/** n-statistic 的 value 只收 number/string：未定义时显示文字而不是 0。 */
+function stat(v: number | null): number | string {
+  return v === null ? '未定义' : v
+}
+
+function undefinedMetricText(list: UndefinedMetric[] | undefined): string {
+  return (list ?? []).map((m) => `${m.metric}（${m.reason}）`).join('；')
 }
 
 function errText(e: unknown): string {
