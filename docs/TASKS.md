@@ -28,7 +28,7 @@ verified-by: 2026-11-30 v2.0 门禁两条收口（`UI-V2-P1A-PROVENANCE-DISPLAY`
 | A-15 | ✅ 完成（2026-11-13） | 晨间简报（前置 A-12/A-13/A-14 均已收口，2026-11-13 立单） |
 | B-03 | 可开工 | 实验日志与采纳台账（G6 已落地：`/api/pipeline/adoption` + `/calibration`；接 A-12 tab 骨架加第三 tab） |
 | B-05 | ⏸ 挂起 | 因子读面归 **core**（ADR-038）；analytics 全仓无因子端点，等 core 提供读面并新立单 |
-| V-2 / V-3 | 待做（测试债） | 2 条 responsive 视觉基线仍红（`dashboard-mobile` / `backtest-tablet`）；2026-11-13 复核：与 A-13 导航改动无关（还原 `navItems.ts` 后仍红 767/1003 px，差异在页头），归 AUD-61 执行登记，不在 UX 批次内 |
+| V-2 / V-3 | ✅ 已解除（2026-11-30） | 2 条 responsive 视觉基线（`dashboard-mobile` / `backtest-tablet`）：先把盲等（`.catch(()=>{})` + `waitForTimeout(500)`）换成终态断言（简报 `n=42` / 待审阅 2 / 3 条最近候选；回测 `.bt-page` + 「2 条记录」+ 2 个「查看报告」），再连跑 5 次取证：移动端 5/5 逐字节一致，平板仅 13 个圆角抗锯齿像素差（通道差 1/255，低于 pixelmatch 阈值）。渲染完整（非空白/半渲染）⇒ 主因是**内容过期**（旧基线停在 11-12，A-15 改版只补了桌面帧），按张刷新这两张；全量视觉 **14 passed**。AUD-61 登记随之关闭 |
 | ~~A-04 断言 2/8~~ | ✅ 已解除（2026-11-13） | 前置 F11/A-06 均已 ✅，主任 2026-11-13 派工 = 批准解除；实施载体 = A-13（14 项 5 组，非旧提案 9 项），断言 2/8 要求已由 §3.2 一致性守卫与三处同源守卫覆盖 |
 
 #### 2026-11-13 测试基建（本轮新立）
@@ -52,6 +52,11 @@ verified-by: 2026-11-30 v2.0 门禁两条收口（`UI-V2-P1A-PROVENANCE-DISPLAY`
 #### 2026-11-30 v2.0 门禁任务单（两条已于 2026-11-30 收口，移入归档）
 
 > 来源：`tellurion-docs:docs/design/v2-0-target-architecture.md` §4/§6。两条单（`UI-V2-P1A-PROVENANCE-DISPLAY` / `UI-V2-P1A-ENV-FAILURE-COLUMN`）的原文、验收与施工记录见 [`docs/archive/tasks-archive-2026-11.md`](archive/tasks-archive-2026-11.md)。**口径订正两条**（按实际读面执行，不硬套立单时的假设）：① 读面第三 hash 是 `risk_rules_hash`，账本写的 `result_hash` 不存在；② verdict 载荷**没有** `failed_trials`，UI 按同一语义从 attempts 现算「本次运行」口径，并在归档写明跨仓缺口与切换条件。
+
+> **补验（2026-11-30 真栈）**：
+> - **data-sync 两条红 = 环境积污，不是代码缺陷**：在隔离 pg 新建专用库 `tellurion_e2e`（仓内 compose 零改动，用仓外临时覆盖换 8 个有库服务的库名/DSN；先单独起 analysis-service 让 core 迁移跑完，再起其余 —— 与 worker 同时起会并发跑 migration 023 的 `CREATE TYPE`，撞 `pg_type` 唯一键）。同一镜像、同一用例在干净库上 **2 passed**。原红的后端证据：`store: row exists with different content for the same primary key: point[0] 600000.SH ohlcv_daily`（共享库里有 11-12 遗留的同步行）。做法见 `e2e/README.md`「在隔离栈 + 专用库上跑」。
+> - **两张 responsive 视觉红 = 过期基线 + 盲等，已分步收口**：先证渲染正确（连跑 5 次；移动端逐字节一致，平板仅 13 个圆角抗锯齿像素、通道差 1/255），把盲等换成终态断言；再逐张刷新 `dashboard-mobile`（旧基线是改版前「市场概览」，实际是 A-15「晨间简报」）与 `backtest-tablet`（旧基线仍带主题切换月亮图标与已删导航项）。全量 visual **14 passed**。与上一轮「整页空白属盲等 race」的判断合并为：那次是盲等放大的半渲染，这次内容层已确定性渲染，**过期基线**才是 diff 主因。
+> - 栈现状：`tellurion-next` 10 容器 healthy，落在 `tellurion_e2e`（空库）；跑回测 / 审阅台 e2e 前需先补种子，`data-sync` 是唯一能在空库上跑绿的一组。
 
 #### 2026-11-13 五角审查 · 档 2（产品设计）
 
