@@ -171,8 +171,61 @@ test.describe('Backtest Engine — Interaction Tests', () => {
     }
   });
 
-  test('equity chart canvas renders after backtest completes', async ({ page }) => {
-    await navigateToBacktest(page);
+  // UI-V2-P1A-PROVENANCE-DISPLAY：血缘区读真读面（三 hash + seed + 数据版本状态）。
+  test('provenance panel shows three hashes and unregistered data version', async ({ page }) => {
+    await navigateToBacktest(page)
+
+    await page.fill('[placeholder="600000.SH,600036.SH"]', '600000.SH')
+    await page.click('.n-button--primary-type:has-text("运行回测")')
+    await expect(page.locator('.metrics-grid')).toBeVisible({ timeout: 120000 })
+
+    const panel = page.getByTestId('provenance-panel')
+    await expect(panel).toBeVisible({ timeout: 15000 })
+
+    // 长值截断显示、title 挂完整 hash —— 三 hash 都是读面给的，不是前端编的
+    for (const id of ['prov-dataset-hash', 'prov-run-spec-hash']) {
+      await expect(panel.getByTestId(id)).toHaveAttribute('title', /^[0-9a-f]{32,64}$/)
+    }
+    // 本栈 RISK_SERVICE_RESOLVE_ENABLED=false ⇒ 风控 hash 空串，按契约写「未配置」
+    await expect(panel.getByTestId('prov-risk-rules-hash')).toContainText('未配置')
+    await expect(panel.getByTestId('prov-seed')).toBeVisible()
+    // core 尚未送 data_version（ODR-075 D2 未接线）⇒ 显式「未登记」，不是 0 / 空白
+    await expect(panel.getByTestId('prov-data-version')).toHaveText('数据版本未登记')
+  })
+
+  // UI-V2-P1A-PROVENANCE-DISPLAY ④：读面 503 说「暂不可用」并可重试，不画空表。
+  // 只劫持第一次请求，重试后走真读面 —— 验的是重试真的通，不是再画一次 fixture。
+  test('provenance 503 says unavailable and retries into the real read surface', async ({ page }) => {
+    let calls = 0
+    await page.route('**/api/backtest/*/provenance', async (route) => {
+      calls += 1
+      if (calls === 1) {
+        await route.fulfill({
+          status: 503,
+          contentType: 'application/json',
+          body: JSON.stringify({ code: 'service_unavailable', message: 'reader not wired' }),
+        })
+        return
+      }
+      await route.continue()
+    })
+
+    await navigateToBacktest(page)
+    await page.fill('[placeholder="600000.SH,600036.SH"]', '600000.SH')
+    await page.click('.n-button--primary-type:has-text("运行回测")')
+    await expect(page.locator('.metrics-grid')).toBeVisible({ timeout: 120000 })
+
+    const panel = page.getByTestId('provenance-panel')
+    await expect(panel.getByTestId('prov-error')).toContainText('暂不可用')
+    // 失败不能画成「字段全空的血缘表」
+    await expect(panel.getByTestId('prov-dataset-hash')).toHaveCount(0)
+
+    await panel.getByTestId('prov-retry').click()
+    await expect(panel.getByTestId('prov-dataset-hash')).toBeVisible({ timeout: 15000 })
+    await expect(panel.getByTestId('prov-error')).toHaveCount(0)
+  })
+
+  test('equity chart canvas renders after backtest completes', async ({ page }) => {    await navigateToBacktest(page);
 
     await page.fill('[placeholder="600000.SH,600036.SH"]', '600000.SH');
     await page.click('.n-button--primary-type:has-text("运行回测")');

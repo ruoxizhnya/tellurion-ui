@@ -240,6 +240,81 @@ test.describe('Visual Regression — Key Pages', () => {
     await expect(page).toHaveScreenshot('ai-evolution.png');
   });
 
+  // ─── Review Desk ──────────────────────────────────────────
+  // UI-V2-P1A-ENV-FAILURE-COLUMN：环境失败列（3 次尝试里 1 次没跑出结果）在卡片上可见。
+  // fixture 来自 fixVolatileApis 的 vs-run-brief（seq3 ok:false），不赌真库。
+  test('review candidate card shows env-failure column', async ({ page }) => {
+    await page.goto('/review');
+    await page.waitForSelector('[data-testid="ranked-item-1"]', { timeout: 15000 });
+
+    const card = page.getByTestId('ranked-item-1');
+    await expect(card.getByTestId('verdict-env-failed')).toHaveText('1');
+    await expect(card.getByTestId('verdict-effective')).toHaveText('2');
+    await expect(card.getByTestId('verdict-incomplete')).toHaveText('验证不完整');
+    await page.waitForTimeout(300);
+    await expect(card).toHaveScreenshot('review-candidate-env-failure.png');
+  });
+
+  // ─── Backtest Provenance ──────────────────────────────────
+
+  // UI-V2-P1A-PROVENANCE-DISPLAY：血缘区（三 hash / seed / 数据版本未登记）的像素帧。
+  // 真跑的 hash 与 seed 每次不同，像素基线下不了结论，所以用 route fixture 固定读面；
+  // 真读面的形状由 backtest-engine.spec.ts 的两条真跑用例取证。
+  test('backtest provenance panel renders with unregistered data version', async ({ page }) => {
+    const report = {
+      id: 'bt-visual-001',
+      status: 'completed',
+      strategy: 'momentum',
+      stock_pool: ['600000.SH'],
+      start_date: '2024-01-01',
+      end_date: '2024-06-30',
+      total_return: 0.12,
+      annual_return: 0.24,
+      sharpe_ratio: 1.1,
+      sortino_ratio: 1.5,
+      max_drawdown: -0.08,
+      max_drawdown_date: '2024-03-01',
+      calmar_ratio: 3,
+      started_at: '2026-05-06T10:20:00Z',
+      completed_at: '2026-05-06T10:20:05Z',
+      portfolio_values: [],
+      trades: [],
+      metrics: { total_return: 0.12 },
+    };
+    const provenance = {
+      run_id: 'bt-visual-001',
+      run_spec_hash: 'a'.repeat(64),
+      dataset_snapshot_hash: 'b'.repeat(64),
+      risk_rules_hash: '',
+      strategy_ref: 'momentum@v3',
+      artifact_uri: null,
+      artifact_hash: null,
+      version_hash: null,
+      params_hash: 'd'.repeat(64),
+      seed: 42,
+      kernel: 'go',
+      engine_version: '1.2.3',
+      fill_timing: 'next_open',
+      result_status: 'completed',
+      created_at: '2026-05-06T10:20:05Z',
+    };
+
+    await page.route('**/api/backtest/bt-visual-001/report**', (route) =>
+      route.fulfill({ contentType: 'application/json', body: JSON.stringify(report) }),
+    );
+    await page.route('**/api/backtest/bt-visual-001/provenance**', (route) =>
+      route.fulfill({ contentType: 'application/json', body: JSON.stringify(provenance) }),
+    );
+
+    await page.goto('/backtest?id=bt-visual-001');
+    const panel = page.getByTestId('provenance-panel');
+    await expect(panel).toBeVisible({ timeout: 15000 });
+    await expect(panel.getByTestId('prov-data-version')).toHaveText('数据版本未登记');
+    await expect(panel.getByTestId('prov-seed')).toContainText('42');
+    await page.waitForTimeout(300);
+    await expect(panel).toHaveScreenshot('backtest-provenance-panel.png');
+  });
+
   // ─── Stock Screener ───────────────────────────────────────
 
   test('stock screener renders correctly', async ({ page }) => {

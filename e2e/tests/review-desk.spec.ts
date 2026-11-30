@@ -225,6 +225,16 @@ test.describe('A-14 候选卡三要素', () => {
     await expect(failedCard.getByTestId('verdict-bars')).toHaveCount(0)
     await expect(failedCard.getByTestId('probability-tag')).toHaveCount(0)
     await expect(failedCard.getByTestId('attempt-error')).toContainText('empty_universe')
+
+    // UI-V2-P1A-ENV-FAILURE-COLUMN：环境失败单列，不混进策略结论。
+    // fixture 是 2 次尝试里 1 次没跑出结果 ⇒ 环境失败 1 / 有效试验 1。
+    await expect(okCard.getByTestId('verdict-env-failed')).toHaveText('1')
+    await expect(okCard.getByTestId('verdict-effective')).toHaveText('1')
+    await expect(okCard.getByTestId('verdict-incomplete')).toHaveText('验证不完整')
+    // 未评估否决与环境失败是两件事，互不抵消
+    await expect(okCard.getByTestId('verdict-veto')).toBeVisible()
+    // 无 verdict 的失败尝试显式写「无验证记录」，不画 0 分母
+    await expect(failedCard.getByTestId('verdict-no-record')).toContainText('无验证记录')
   })
 
   test('A-14：Sharpe 旁证据探针显示「无法回溯」，点击开侧滑如实说明缺坐标', async ({ page }) => {
