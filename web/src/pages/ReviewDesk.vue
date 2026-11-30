@@ -158,6 +158,11 @@
       <n-tab-pane name="calibration" tab="校准驾驶舱">
         <CalibrationPanel />
       </n-tab-pane>
+
+      <!-- B-03：实验日志与采纳台账（只读 G6 采纳记录；不新增导航项/路由） -->
+      <n-tab-pane name="ledger" tab="实验日志">
+        <AdoptionLedger />
+      </n-tab-pane>
     </n-tabs>
 
     <!-- 采纳裁决：理由 + 概率快照缺一不可（台账要求可回溯"当时声称多少把握"） -->
@@ -241,6 +246,7 @@ import { recordAdoption } from '@/api/pipeline'
 import { ApiError } from '@/api/client'
 import InterventionBar from '@/components/review/InterventionBar.vue'
 import CalibrationPanel from '@/components/review/CalibrationPanel.vue'
+import AdoptionLedger from '@/components/review/AdoptionLedger.vue'
 import VerdictBars from '@/components/review/VerdictBars.vue'
 import EvidenceProbe from '@/components/evidence/EvidenceProbe.vue'
 import { groupChallenges, rankAttempts, type ChallengeGroup } from '@/utils/review'
@@ -259,15 +265,23 @@ const route = useRoute()
 const router = useRouter()
 
 /**
- * tab 状态住 URL（`?tab=calibration`）：校准驾驶舱要能被人直接贴给别人，
- * 不靠「先点进候选审阅再点一下」。不新增路由，只改 query。
+ * tab 状态住 URL（`?tab=calibration` / `?tab=ledger`）：驾驶舱与台账都要能被人
+ * 直接贴给别人，不靠「先点进去再点一下」。不新增路由，只改 query。
  */
-const activeTab = computed<'review' | 'calibration'>({
-  get: () => (route.query.tab === 'calibration' ? 'calibration' : 'review'),
+const TAB_NAMES = ['review', 'calibration', 'ledger'] as const
+type TabName = (typeof TAB_NAMES)[number]
+
+const activeTab = computed<TabName>({
+  get: () => {
+    const t = route.query.tab
+    return typeof t === 'string' && (TAB_NAMES as readonly string[]).includes(t)
+      ? (t as TabName)
+      : 'review'
+  },
   set: (value) => {
     const query = { ...route.query }
-    if (value === 'calibration') query.tab = 'calibration'
-    else delete query.tab
+    if (value === 'review') delete query.tab
+    else query.tab = value
     void router.replace({ query })
   },
 })

@@ -1,5 +1,6 @@
+import { readFileSync } from 'node:fs'
 import { test, expect } from '@playwright/test'
-import { waitForBackendReady } from '../helpers/api'
+import { apiRequest, postJsonWithBackoff, waitForBackendReady } from '../helpers/api'
 import { isolateTestEnvironment } from '../helpers/isolation'
 
 /**
@@ -245,5 +246,194 @@ test.describe('A-14 候选卡三要素', () => {
     await expect(trigger).toHaveText('无法回溯')
     await trigger.click()
     await expect(page.getByTestId('ev-probe-untraceable')).toContainText('content_hash')
+  })
+})
+
+/**
+ * B-03 实验日志与采纳台账（审阅台第三 tab）。
+ *
+ * 真栈取证，不 mock 台账读面：先 `POST /api/pipeline/adoption` 造一条**真实**采纳裁决
+ * （proposal_id 带本次运行时间戳，避免撞幂等键 409），再打开 `/review?tab=ledger`。
+ *
+ * 两处刻意的"不钉死绝对值"：
+ * - 台账是真表、会随套件执行累积 ⇒ 行断言只认本次写入的 proposal_id，不数总行数；
+ * - 聚合数（待回填 / 主样本已回填 / 命中率 / 月度采纳率）改为"与读面现算值一致"，
+ *   验的是「按台账条目现算」这件事，而不是某个百分比恰好长这样。
+ */
+test.describe('B-03 实验日志与采纳台账', () => {
+  // 默认 30s 扣除配额退避后不够用：这条链路会撞共享限流（AUD-61 第④类），
+  // 命中 429 时的重试预算比一次页面操作长得多。放宽的是**等退避的时间**，断言不变。
+  test.describe.configure({ timeout: 60000 })
+
+  test.beforeAll(async () => {
+    expect(await waitForBackendReady(60000)).toBe(true)
+  })
+
+  test.beforeEach(async ({ page }) => {
+    await isolateTestEnvironment(page)
+  })
+
+  async function postAdoption(body: Record<string, unknown>): Promise<void> {
+    const ctx = await apiRequest()
+    try {
+      // 只对 429 退避（helpers/api.ts 的边界）；写是幂等键唯一的新建，重试可接受。
+      const res = await postJsonWithBackoff(ctx, '/api/pipeline/adoption', body, {
+        tries: 5,
+        baseDelayMs: 2000,
+      })
+      // 契约是「新建一条」⇒ 201；同 proposal_id 重复写才是 409（幂等键不可回写）
+      const retryAfter = res.headers()['retry-after'] ?? 'none'
+      expect(
+        res.status(),
+        `写采纳记录失败（retry-after=${retryAfter}）：${await res.text()}`,
+      ).toBe(201)
+    } finally {
+      await ctx.dispose()
+    }
+  }
+
+  interface CalibrationFixture {
+    pending: number
+    entries: {
+      proposal_id: string
+      intervention: string
+      adopted: boolean
+      claimed_confidence: number
+      is_holdout: boolean
+      outcome_hit: boolean | null
+      result_ref: string
+      created_at: string
+      resolved_at: string | null
+    }[]
+  }
+
+  async function readCalibration(): Promise<CalibrationFixture> {
+    const ctx = await apiRequest()
+    try {
+      const res = await ctx.get('/api/pipeline/calibration')
+      expect(res.ok()).toBe(true)
+      return (await res.json()) as CalibrationFixture
+    } finally {
+      await ctx.dispose()
+    }
+  }
+
+  const pct = (v: number) => `${(v * 100).toFixed(1)}%`
+
+  test('真栈：写入的采纳裁决在台账里可回溯到 run → seq → 实验坐标', async ({ page }) => {
+    const runId = `run-e2e-b03-${Date.now()}`
+    const proposalId = `${runId}:3`
+    await postAdoption({
+      proposal_id: proposalId,
+      actor: 'e2e',
+      intervention: '平台宽 4 期、因果链完整',
+      adopted: true,
+      claimed_confidence: 0.62,
+      result_ref: 'exp:990001',
+    })
+
+    await page.goto('/review?tab=ledger')
+    await page.waitForSelector('[data-testid="ledger-panel"]', { timeout: 15000 })
+    await expect(page).toHaveURL(/\/review\?tab=ledger$/)
+    // 台账不与候选排序 / 校准同屏堆叠
+    await expect(page.getByTestId('ranked-list')).toHaveCount(0)
+    await expect(page.getByTestId('calibration-panel')).toHaveCount(0)
+
+    const row = page.getByTestId(`ledger-row-${proposalId}`)
+    await expect(row).toBeVisible({ timeout: 15000 })
+    await expect(row).toContainText('采纳')
+    await expect(row).toContainText('平台宽 4 期、因果链完整')
+    await expect(row).toContainText('62.0%')
+    await expect(row).toContainText('主样本')
+    await expect(page.getByTestId(`ledger-outcome-${proposalId}`)).toHaveText('待回填')
+    await expect(page.getByTestId(`ledger-trace-${proposalId}`)).toHaveText('seq 3 · 实验 exp:990001')
+
+    // 回溯：深链回到候选审阅，且不新增路由
+    await expect(page.getByTestId(`ledger-run-link-${proposalId}`)).toHaveAttribute(
+      'href',
+      `/review?run=${runId}&tab=review`,
+    )
+    // 聚合口径写明是"按台账现算"，不冒充后端权威指标
+    await expect(page.getByTestId('ledger-method')).toContainText('按台账条目现算')
+  })
+
+  test('真栈：tab 可点、状态写进 query，聚合数与读面现算一致', async ({ page }) => {
+    const cal = await readCalibration()
+    const resolved = cal.entries.filter((e) => !e.is_holdout && e.outcome_hit !== null)
+    const pending = cal.entries.filter((e) => e.outcome_hit === null).length
+    const hitRate =
+      resolved.length === 0 ? '—' : pct(resolved.filter((e) => e.outcome_hit).length / resolved.length)
+    const months = cal.entries.map((e) => e.created_at.slice(0, 7)).sort()
+    const latestMonth = months[months.length - 1]
+    const monthRows = cal.entries.filter((e) => e.created_at.slice(0, 7) === latestMonth)
+    const monthlyRate = pct(monthRows.filter((e) => e.adopted).length / monthRows.length)
+
+    await page.goto('/review')
+    await page.waitForSelector('[data-testid="review-desk"]', { timeout: 15000 })
+    await page.locator('.n-tabs-tab').filter({ hasText: '实验日志' }).click()
+    await expect(page).toHaveURL(/tab=ledger/)
+    await page.waitForSelector('[data-testid="ledger-panel"]', { timeout: 15000 })
+
+    await expect(page.getByTestId('ledger-resolved')).toHaveText(String(resolved.length))
+    await expect(page.getByTestId('ledger-pending')).toHaveText(String(pending))
+    await expect(page.getByTestId('ledger-hit-rate')).toHaveText(hitRate)
+    await expect(page.getByTestId('ledger-monthly-rate')).toHaveText(monthlyRate)
+    await expect(page.locator('.stat-label').filter({ hasText: `${latestMonth} 采纳率` })).toHaveCount(1)
+  })
+
+  test('真栈：导出只给 HTML 一种格式，内容来自台账读面', async ({ page }) => {
+    const proposalId = `run-e2e-b03-export-${Date.now()}:1`
+    await postAdoption({
+      proposal_id: proposalId,
+      actor: 'e2e',
+      intervention: '导出取证用',
+      adopted: true,
+      claimed_confidence: 0.55,
+      result_ref: 'exp:990002',
+    })
+
+    await page.goto('/review?tab=ledger')
+    await page.waitForSelector(`[data-testid="ledger-row-${proposalId}"]`, { timeout: 15000 })
+    await expect(page.getByTestId('ledger-export')).toHaveText('导出 HTML')
+
+    const [download] = await Promise.all([
+      page.waitForEvent('download'),
+      page.getByTestId('ledger-export').click(),
+    ])
+    expect(download.suggestedFilename()).toBe('adoption-ledger.html')
+
+    const file = await download.path()
+    expect(file).toBeTruthy()
+    const html = readFileSync(file as string, 'utf8')
+    expect(html).toContain('采纳台账')
+    expect(html).toContain(proposalId)
+    // 断言 5：不出现 xlsx / pdf 这类第二格式
+    expect(html).not.toMatch(/xlsx|pdf/i)
+  })
+
+  test('真栈：读面缺字段写「未登记」，不补造 run / 实验坐标', async ({ page }) => {
+    // 无冒号 ⇒ 解析不出 seq；不写 intervention / result_ref ⇒ 这两处读面回空串
+    const proposalId = `run-e2e-b03-bare-${Date.now()}`
+    await postAdoption({
+      proposal_id: proposalId,
+      actor: 'e2e',
+      adopted: false,
+      claimed_confidence: 0.41,
+    })
+
+    await page.goto('/review?tab=ledger')
+    await page.waitForSelector('[data-testid="ledger-panel"]', { timeout: 15000 })
+
+    const row = page.getByTestId(`ledger-row-${proposalId}`)
+    await expect(row).toBeVisible({ timeout: 15000 })
+    await expect(row).toContainText('拒绝')
+    await expect(row).toContainText('41.0%')
+    await expect(row).toContainText('未登记')
+    await expect(page.getByTestId(`ledger-trace-${proposalId}`)).toHaveText(
+      'seq 未登记 · 实验 未登记',
+    )
+    // 解析不出 run 就不给回溯链接（不猜、不把整串当 run）
+    await expect(page.getByTestId(`ledger-run-link-${proposalId}`)).toHaveCount(0)
+    await expect(page.getByTestId(`ledger-raw-${proposalId}`)).toBeVisible()
   })
 })

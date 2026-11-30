@@ -955,7 +955,7 @@ core SYNC-01 的验收第 1、2 条要防的形状，本任务不能替它绕过
 5. 采纳动作必须采集**理由（自由文本）+ 概率快照**，缺任一不可提交（F7/S6）。
 6. 被叫停的 run 与跑满的 run 在列表中不混排无差别（F2 异常条款）。
 
-## B-03 研究日志与采纳台账（F7）
+## B-03 研究日志与采纳台账（F7）　✅ **2026-11-30 完成**（审阅台第三 tab「实验日志」，`/review?tab=ledger`）
 
 1. 台账数据源是采纳记录端点（缺口 **G6**）；未就绪前不落库、不假装可写。
 2. 任一采纳可回溯 `run → experiment → 证据链`，有一条端到端用例。
@@ -963,6 +963,15 @@ core SYNC-01 的验收第 1、2 条要防的形状，本任务不能替它绕过
 4. 稿上的 Merkle Root / 冷密钥签名 / Git Snapshot / 投委会 PDF 导出**全部不实现**（幻觉项），grep 为 0。
 5. 导出仅 `html`（`openapi:285` 明写），不出现 xlsx/pdf 选项。
 6. 解锁前置：**G6** 采纳记录落库（含理由与概率快照两列）。
+
+> **落地记录（2026-11-30）**
+> - **位置与 tab 模式**：`ReviewDesk.vue` 的 `n-tabs` 加第三 tab「实验日志」（pane 名 `ledger`），`activeTab` 扩成三值并继续走 `router.replace({ query })`；深链 `/review?tab=ledger` 直达、切 tab 后 URL 可分享。**未新增路由、未动导航项**（`navItems.ts` / `check-page-inventory.mjs` 零改动，`nav-consistency` e2e 绿）。
+> - **口径偏差（如实记录，非改口径）**：台账**没有独立的 GET / 导出端点**，唯一读面是 G6 的 `GET /api/pipeline/calibration.entries`（同一批采纳记录，字段含 `proposal_id / actor / intervention / adopted / claimed_confidence / is_holdout / outcome_hit / result_ref / created_at / resolved_at`）。因此本 tab 复用该读面、不新增后端，也不提供任何写操作（断言 1、6）。
+> - **断言 2（回溯）**：读面没有 `run_id` / `experiment_id`，用 B-02 的幂等键格式 `proposal_id = <run>:<seq>` 按最后一个冒号解析出 run 与 seq，实验取 `result_ref`；解析得出就给 `/review?run=<run>&tab=review` 深链回到候选审阅。解析不出（无冒号 / seq 非数字）或读面为空 ⇒ 该格写「未登记」，**不给链接、不猜、不把整串当 run**。真栈 e2e 造真记录取证：行 → 决策/理由/声称把握/待回填 → 回溯 `href`。
+> - **断言 3（聚合）**：待回填、主样本已回填、主样本命中率、「最近月份采纳率」全部按 `entries` 现算，界面 `ledger-method` 明写「按台账条目现算（非静默估算）」；月份取**台账里最近有记录的月份**（不用当前时钟，避免停更时显示"本月 0 条"）；holdout 单列标注、不进主样本命中率分母；空台账走显式空态（`—` + 文案），不画 0%。e2e 的聚合断言写成"与读面现算值一致"，不钉死百分比（台账是真表，会随套件累积）。
+> - **断言 4/5（幻觉项与导出格式）**：`components/review/AdoptionLedger.vue` 与导出的 HTML 里 Merkle / 冷密钥 / Git Snapshot / 投委会 / xlsx / pdf 均 grep 为 0（单测措辞守卫直接读源码断言）；导出只有一个「导出 HTML」按钮，下载文件名 `adoption-ledger.html`，内容由当前条目生成，不引入第二格式。
+> - **验证**：`npm run typecheck` 0 错；`npm test` 61 文件 / 728 例绿（新增 `AdoptionLedger.test.ts` 6 例 + `ReviewDesk.test.ts` 两例 `?tab=ledger`）；`npx playwright test tests/review-desk.spec.ts tests/nav-consistency.spec.ts` 19 例绿（含 B-03 **真栈** 4 例：真写一条采纳 → 台账行与回溯链接 → 导出 `.html` → 缺字段「未登记」）；视觉回归 14/14 绿（本 tab 不在基线集合内，**未重录任何基线**）。
+> - **环境噪声（不藏）**：真栈写入偶发撞共享限流 429（AUD-61 第④类），沿用既有「只对 429 退避」的 `postJsonWithBackoff` 并给出足够退避预算，**不加 sleep、不放宽断言**；失败信息里带 `retry-after` 便于后续归因。
 
 ## B-04 策略库合并（F11）的 Copilot 腿　✅ **2026-11-12 完成**（`08e95f1`，`/strategy-lab` 三 tab；旧路径保留路由别名）
 

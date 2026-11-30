@@ -179,6 +179,38 @@ describe('B-02 审阅台', () => {
     expect(w.find('[data-testid="calibration-panel"]').exists()).toBe(true)
   })
 
+  it('B-03：?tab=ledger 深链直达实验日志，不新增路由、不同屏堆其他 tab', async () => {
+    vi.mocked(pipelineApi.getCalibration).mockResolvedValue({
+      sample_size: 0,
+      hit_rate: 0,
+      claimed_rate: 0,
+      calibration_error: 0,
+      brier_score: 0,
+      pending: 0,
+      holdout: { sample_size: 0, hit_rate: 0 },
+      entries: [],
+    })
+    const { wrapper: w, router } = await mountDesk('/review?tab=ledger')
+
+    expect(router.currentRoute.value.path).toBe('/review')
+    expect(w.find('[data-testid="ledger-panel"]').exists()).toBe(true)
+    expect(w.find('[data-testid="ledger-empty"]').text()).toContain('还没有采纳记录')
+    expect(w.find('[data-testid="ranked-list"]').exists()).toBe(false)
+    expect(w.find('[data-testid="calibration-panel"]').exists()).toBe(false)
+  })
+
+  it('B-03：点「实验日志」tab 把状态写进 query，可被复制分享', async () => {
+    const { wrapper: w, router } = await mountDesk()
+
+    const tab = w.findAll('.n-tabs-tab').find((node) => node.text().includes('实验日志'))
+    expect(tab).toBeTruthy()
+    await tab!.trigger('click')
+    await flushPromises()
+
+    expect(router.currentRoute.value.query.tab).toBe('ledger')
+    expect(w.find('[data-testid="ledger-panel"]').exists()).toBe(true)
+  })
+
   it('A-15：?run= 深链优先于上次记住的 run（晨间简报「去审阅」的落点）', async () => {
     // beforeEach 已把 ql.lastRunId 写成 run-9；深链必须压过它
     await mountDesk('/review?run=run-deep')

@@ -1,0 +1,330 @@
+<template>
+  <section class="ledger-panel" data-testid="ledger-panel">
+    <n-spin :show="loading">
+      <div v-if="error" class="block" data-testid="ledger-error">
+        <n-alert type="error" title="台账读取失败">{{ error }}</n-alert>
+        <n-button size="small" class="retry" data-testid="ledger-retry" @click="load">重试</n-button>
+      </div>
+
+      <template v-else-if="data">
+        <n-card size="small" :title="`采纳台账（${entries.length} 条）`" class="block">
+          <template #header-extra>
+            <n-button
+              size="small"
+              :disabled="entries.length === 0"
+              data-testid="ledger-export"
+              @click="exportHtml"
+            >
+              导出 HTML
+            </n-button>
+          </template>
+
+          <div class="stat-row">
+            <div class="stat">
+              <div class="stat-label">主样本已回填</div>
+              <div class="stat-value" data-testid="ledger-resolved">{{ mainResolved }}</div>
+            </div>
+            <div class="stat">
+              <div class="stat-label">待回填</div>
+              <div class="stat-value" data-testid="ledger-pending">{{ pendingCount }}</div>
+            </div>
+            <div class="stat">
+              <div class="stat-label">主样本命中率</div>
+              <div class="stat-value" data-testid="ledger-hit-rate">
+                {{ mainHitRate === null ? '—' : pct(mainHitRate) }}
+              </div>
+            </div>
+            <div class="stat">
+              <div class="stat-label">{{ latestMonth ? `${latestMonth} 采纳率` : '月度采纳率' }}</div>
+              <div class="stat-value" data-testid="ledger-monthly-rate">
+                {{ monthlyRate === null ? '—' : pct(monthlyRate) }}
+              </div>
+            </div>
+          </div>
+
+          <!-- 聚合口径必须写明是"按台账现算"，不能让它看起来像后端出的权威指标 -->
+          <n-text depth="3" class="line" data-testid="ledger-method">
+            聚合数按台账条目现算（非静默估算）；holdout 条目单独标注，不计入主样本命中率。
+          </n-text>
+
+          <div v-if="entries.length === 0" class="ledger-empty" data-testid="ledger-empty">
+            还没有采纳记录 —— 采纳裁决写入后会出现在这里。
+          </div>
+
+          <table v-else class="ledger-table" data-testid="ledger-table">
+            <thead>
+              <tr>
+                <th>时间</th>
+                <th>提案 / 回溯</th>
+                <th>决策</th>
+                <th>理由</th>
+                <th>声称把握</th>
+                <th>口径</th>
+                <th>结果</th>
+                <th>回填时间</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr
+                v-for="e in entries"
+                :key="`${e.proposal_id}-${e.created_at}`"
+                :data-testid="`ledger-row-${e.proposal_id}`"
+              >
+                <td class="mono">{{ dateOnly(e.created_at) }}</td>
+                <td>
+                  <router-link
+                    v-if="traceOf(e).run"
+                    :to="{ path: '/review', query: { run: traceOf(e).run, tab: 'review' } }"
+                    class="mono"
+                    :data-testid="`ledger-run-link-${e.proposal_id}`"
+                  >
+                    {{ e.proposal_id }}
+                  </router-link>
+                  <span v-else class="mono" :data-testid="`ledger-raw-${e.proposal_id}`">
+                    {{ e.proposal_id }}
+                  </span>
+                  <div class="trace" :data-testid="`ledger-trace-${e.proposal_id}`">
+                    seq {{ traceOf(e).seq ?? '未登记' }} · 实验 {{ e.result_ref || '未登记' }}
+                  </div>
+                </td>
+                <td>
+                  <n-tag :type="e.adopted ? 'success' : 'default'" size="small" :bordered="false">
+                    {{ e.adopted ? '采纳' : '拒绝' }}
+                  </n-tag>
+                </td>
+                <td class="reason">{{ e.intervention || '未登记' }}</td>
+                <td class="mono">{{ pct(e.claimed_confidence) }}</td>
+                <td>
+                  <n-tag v-if="e.is_holdout" type="warning" size="small" :bordered="false" data-testid="ledger-holdout">
+                    holdout
+                  </n-tag>
+                  <span v-else>主样本</span>
+                </td>
+                <td :data-testid="`ledger-outcome-${e.proposal_id}`">
+                  <template v-if="e.outcome_hit === null">待回填</template>
+                  <template v-else>{{ e.outcome_hit ? '命中' : '未命中' }}</template>
+                </td>
+                <td class="mono">{{ e.resolved_at ? dateOnly(e.resolved_at) : '—' }}</td>
+              </tr>
+            </tbody>
+          </table>
+        </n-card>
+      </template>
+    </n-spin>
+  </section>
+</template>
+
+<script setup lang="ts">
+import { computed, onMounted, ref } from 'vue'
+import { NAlert, NButton, NCard, NSpin, NTag, NText } from 'naive-ui'
+import { getCalibration, type Calibration, type CalibrationEntry } from '@/api/pipeline'
+
+/**
+ * B-03 实验日志与采纳台账（审阅台第三 tab）。
+ *
+ * 数据只读 `GET /api/pipeline/calibration` 的 `entries`（G6 已落地的采纳记录，
+ * 每条 = 一次实验的采纳裁决：proposal_id / 决策 / 理由 / 声称把握 / holdout / 结果）。
+ * 本组件不做写操作、不造数：
+ * - 读面没有的字段（run / seq 只能从 `proposal_id` 解析，实验取 `result_ref`）
+ *   解析不出来就写「未登记」；
+ * - 聚合数一律标注「按台账现算」，不冒充后端权威指标；
+ * - 空台账显示显式空态，不画 0% 假图。
+ */
+const loading = ref(false)
+const data = ref<Calibration | null>(null)
+const error = ref('')
+
+const entries = computed<CalibrationEntry[]>(() => data.value?.entries ?? [])
+
+const pendingCount = computed(() => entries.value.filter((e) => e.outcome_hit === null).length)
+
+/** 主样本 = 非 holdout 且已回填；holdout 单独标注，不混进命中率分母 */
+const mainResolved = computed(
+  () => entries.value.filter((e) => !e.is_holdout && e.outcome_hit !== null).length,
+)
+
+const mainHitRate = computed<number | null>(() => {
+  const resolved = entries.value.filter((e) => !e.is_holdout && e.outcome_hit !== null)
+  if (resolved.length === 0) return null
+  return resolved.filter((e) => e.outcome_hit).length / resolved.length
+})
+
+/** 最近有记录的月份（YYYY-MM）：不用当前时钟，避免台账停更时"本月 0 条"误导 */
+const latestMonth = computed<string | null>(() => {
+  const months = entries.value.map((e) => e.created_at?.slice(0, 7)).filter(Boolean) as string[]
+  if (months.length === 0) return null
+  return months.sort().at(-1) ?? null
+})
+
+const monthlyRate = computed<number | null>(() => {
+  const month = latestMonth.value
+  if (!month) return null
+  const rows = entries.value.filter((e) => e.created_at?.slice(0, 7) === month)
+  if (rows.length === 0) return null
+  return rows.filter((e) => e.adopted).length / rows.length
+})
+
+interface Trace {
+  run: string | null
+  seq: number | null
+}
+
+/**
+ * `proposal_id` 的既有格式是 `<run_id>:<seq>`（B-02 采纳弹窗写入的幂等键）。
+ * 解析失败就返回空，界面写「未登记」—— 不猜、不把整串当 run。
+ */
+function traceOf(e: CalibrationEntry): Trace {
+  const id = e.proposal_id ?? ''
+  const idx = id.lastIndexOf(':')
+  if (idx <= 0) return { run: null, seq: null }
+  const run = id.slice(0, idx)
+  const seqRaw = id.slice(idx + 1)
+  if (!/^\d+$/.test(seqRaw)) return { run: null, seq: null }
+  return { run, seq: Number(seqRaw) }
+}
+
+function pct(v: number): string {
+  return `${(v * 100).toFixed(1)}%`
+}
+
+function dateOnly(iso: string): string {
+  return iso ? iso.slice(0, 10) : '—'
+}
+
+function esc(s: string): string {
+  return s
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+}
+
+/**
+ * 导出只提供 HTML（B-03 断言 5）：由当前条目生成静态表格，数据仍是读面给的，
+ * 不引入第二种格式选项。
+ */
+function exportHtml() {
+  const rows = entries.value
+    .map(
+      (e) => `<tr>
+<td>${esc(dateOnly(e.created_at))}</td>
+<td>${esc(e.proposal_id)}</td>
+<td>${esc(e.adopted ? '采纳' : '拒绝')}</td>
+<td>${esc(e.intervention || '未登记')}</td>
+<td>${esc(pct(e.claimed_confidence))}</td>
+<td>${esc(e.is_holdout ? 'holdout' : '主样本')}</td>
+<td>${esc(e.outcome_hit === null ? '待回填' : e.outcome_hit ? '命中' : '未命中')}</td>
+<td>${esc(e.result_ref || '未登记')}</td>
+</tr>`,
+    )
+    .join('\n')
+  const html = `<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><title>采纳台账</title>
+<style>body{font-family:system-ui,sans-serif;margin:24px}h1{font-size:18px}
+table{border-collapse:collapse;width:100%;font-size:12px}th,td{border:1px solid #ccc;padding:6px;text-align:left}
+th{background:#f3f3f3}</style></head>
+<body><h1>采纳台账（${entries.value.length} 条）</h1>
+<p>聚合数按台账条目现算；holdout 不计入主样本命中率。</p>
+<table><thead><tr><th>时间</th><th>提案</th><th>决策</th><th>理由</th><th>声称把握</th><th>口径</th><th>结果</th><th>实验</th></tr></thead>
+<tbody>${rows}</tbody></table></body></html>`
+
+  const blob = new Blob([html], { type: 'text/html;charset=utf-8' })
+  const url = URL.createObjectURL(blob)
+  const a = document.createElement('a')
+  a.href = url
+  a.download = 'adoption-ledger.html'
+  a.click()
+  URL.revokeObjectURL(url)
+}
+
+async function load() {
+  loading.value = true
+  error.value = ''
+  try {
+    data.value = await getCalibration()
+  } catch (e: unknown) {
+    data.value = null
+    error.value = e instanceof Error ? e.message : '台账读面不可用'
+  } finally {
+    loading.value = false
+  }
+}
+
+onMounted(load)
+</script>
+
+<style scoped>
+.block {
+  margin-bottom: 12px;
+}
+
+.retry {
+  margin-top: 8px;
+}
+
+.stat-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 24px;
+  margin-bottom: 8px;
+}
+
+.stat-label {
+  font-size: 11px;
+  color: var(--q-text3);
+}
+
+.stat-value {
+  font-size: 18px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.line {
+  display: block;
+  margin-bottom: 8px;
+}
+
+.ledger-empty {
+  padding: 24px 0;
+  font-size: 12px;
+  color: var(--q-text3);
+  text-align: center;
+}
+
+.ledger-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+}
+
+.ledger-table th,
+.ledger-table td {
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--q-border);
+  text-align: left;
+  vertical-align: top;
+}
+
+.ledger-table th {
+  font-weight: 600;
+  color: var(--q-text3);
+}
+
+.mono {
+  font-family: var(--q-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.reason {
+  max-width: 260px;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.trace {
+  margin-top: 2px;
+  font-size: 10px;
+  color: var(--q-text3);
+}
+</style>
