@@ -982,7 +982,7 @@ core SYNC-01 的验收第 1、2 条要防的形状，本任务不能替它绕过
 5. Copilot 产出文案为"可证伪主张 + 证据 + 存疑项"，不出现"AI 推荐的策略"。
 6. 解锁前置：ai-service 运行 + `POST /api/copilot/generate` 轮询契约可用。
 
-## B-05 因子研究页的 AI 腿（F12）
+## B-05 因子研究页的 AI 腿（F12）　✅ **2026-11-30 完成只读腿**（`UI-B05-FACTOR-HISTORY-READONLY`）
 
 > **⚠️ 2026-11-12 订正（归口由 analytics 改为 core）**：原文「IC / 十分位收益的真相源在 **analytics**（`ic_analysis` / `factor_returns`，ADR-037）」**不成立**：跨仓裁决把这两张派生表划归 **core**（`tellurion-docs:docs/adr/adr-038-factor-derived-tables-ownership.md`），且 **analytics 全仓没有因子读端点**（grep 为 0）。core 侧 `/api/factors/{name}` 已退役（410）、`/api/factor*` 读面不存在，对应主台账 `UI-FACTOR-CITATION-RETIRED`。**B-05 维持挂起，UI 保留 disabled**；本条改为 **core 的后端任务指针**：`tellurion:docs/TASKS.md` §三 C3 → `CORE-FACTOR-DERIVED-GUARD`（派生表守卫已 ✅，但未提供读面）。重开条件：core 新增因子列表 / IC / 分位收益读面并新立单，且主台账 `UI-FACTOR-CITATION-RETIRED` 收口。
 
@@ -992,6 +992,25 @@ core SYNC-01 的验收第 1、2 条要防的形状，本任务不能替它绕过
 4. 不实现 Polars / Parquet / L2 分区 / Barra CNE6（栈错位与幻觉项），grep 为 0。
 5. `VERIFIED` 二值徽标不出现，改综合概率 + 最弱项。
 6. 因子证据坐标并入因子详情（`/factors` 独立页降级为深链兜底），现有 `FactorCitation` 测试不退化。
+
+> **✅ 2026-11-30 收口（ODR-076 D5，逐条对账）**：挂起前置**已不成立** —— core 的
+> `GET /api/factor-analytics/factors|:factor/returns|:factor/ic` 自 2026-11-11（`a45a11e`）
+> 起已生产装配（`cmd/analysis/handlers_factor_analytics.go`，`main.go:456-459`）；
+> 上文 2026-11-12 订正里「core 侧 `/api/factor*` 读面不存在」是**过期陈述**，在此订正。
+>
+> ① **只接读面**（列表 / 分位收益 / IC）；`POST /api/factor-analytics/compute` 是写面，
+> **不接** —— 主任口径「保留已退役入口，能查历史、不能新建或启用」，启用须走退役状态机另立单。
+> ② **未做**六维裁决面板：只读历史页不引入单因子裁决评分，无证据口径时不凭空造分。
+> ③ 变异建议：页面无该入口（未画 disabled，因为整块未引入）。④ grep Polars / Parquet / Barra / CNE6 = 0。
+> ⑤ 无 `VERIFIED` 徽标。⑥ `/factors` 仍是独立页（退役说明 + 只读历史），
+> `components/factor/FactorCitation` 组件与 6 条测试**未改动、全绿**。
+>
+> 施工：`web/src/api/factorAnalytics.ts`（3 条只读方法，模块不导出 compute）、
+> `web/src/pages/FactorCitation.vue`（退役说明 + 只读历史：摘要列表 / 分位收益 / IC，空态「未登记」，失败显式错误 + 重试）。
+> 取证：`src/pages/FactorCitation.test.ts` 4 例 + `src/api/factorAnalytics.test.ts` 4 例；全量 vitest 62 文件 / 733 例通过；
+> `vue-tsc --noEmit` 0 error；`npm run lint` 0 error（仅既有样式 warning）；覆盖率门 lines 64 / statements 63 ⇒ 实测 68.7 / 67.79。
+> 破坏验证：`showEmpty` 改恒 false ⇒ 空态与失败重试两例红，逐字节还原（SHA256 一致）后复绿。
+> **未覆盖**：页面没有显式窗口（`start`/`end`）入口，固定用 core 默认 90 天窗口；参数拼接由 api 用例覆盖。
 
 ## B-06 指方向 / 追问 / 标记 三干预（G2/G3/G4）　✅ **2026-11-12 完成**（`efc6cef`，`components/review/InterventionBar.vue`）
 

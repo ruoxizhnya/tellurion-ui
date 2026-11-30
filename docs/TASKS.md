@@ -27,7 +27,7 @@ verified-by: 2026-11-30 `UI-E2E-SYNC-ISOLATION` ✅ 收口（方案 = 专用库 
 | A-14 | ✅ 完成（2026-11-13） | 候选卡三要素：六维微条 + 质疑分级 + EvidenceProbe（PathSparkline 归 G1，2026-11-13 新立） |
 | A-15 | ✅ 完成（2026-11-13） | 晨间简报（前置 A-12/A-13/A-14 均已收口，2026-11-13 立单） |
 | B-03 | ✅ 完成（2026-11-30） | 实验日志与采纳台账 = 审阅台第三 tab（`?tab=ledger`；只读 G6 `calibration.entries`，缺字段「未登记」，聚合按台账现算，导出仅 HTML） |
-| B-05 | ⏸ 挂起 | 因子读面归 **core**（ADR-038）；analytics 全仓无因子端点，等 core 提供读面并新立单 |
+| B-05 | ✅ 完成（2026-11-30） | 因子研究页只读腿（UI-B05-FACTOR-HISTORY-READONLY）：`/factors` 保留「已退役」入口，改读 core `GET /api/factor-analytics/*` 展示列表 / 分位收益 / IC；不暴露 `POST /compute`（启用走退役状态机另立单）。**口径订正**：原「core 读面不存在」已过期 —— 读面 2026-11-11 已生产装配（`a45a11e`） |
 | V-2 / V-3 | ✅ 已解除（2026-11-30） | 2 条 responsive 视觉基线（`dashboard-mobile` / `backtest-tablet`）：先把盲等（`.catch(()=>{})` + `waitForTimeout(500)`）换成终态断言（简报 `n=42` / 待审阅 2 / 3 条最近候选；回测 `.bt-page` + 「2 条记录」+ 2 个「查看报告」），再连跑 5 次取证：移动端 5/5 逐字节一致，平板仅 13 个圆角抗锯齿像素差（通道差 1/255，低于 pixelmatch 阈值）。渲染完整（非空白/半渲染）⇒ 主因是**内容过期**（旧基线停在 11-12，A-15 改版只补了桌面帧），按张刷新这两张；全量视觉 **14 passed**。AUD-61 登记随之关闭 |
 | ~~A-04 断言 2/8~~ | ✅ 已解除（2026-11-13） | 前置 F11/A-06 均已 ✅，主任 2026-11-13 派工 = 批准解除；实施载体 = A-13（14 项 5 组，非旧提案 9 项），断言 2/8 要求已由 §3.2 一致性守卫与三处同源守卫覆盖 |
 
@@ -43,6 +43,20 @@ verified-by: 2026-11-30 `UI-E2E-SYNC-ISOLATION` ✅ 收口（方案 = 专用库 
 > - **data-sync 两条红 = 环境积污，不是代码缺陷**：在隔离 pg 新建专用库 `tellurion_e2e`（仓内 compose 零改动，用仓外临时覆盖换 8 个有库服务的库名/DSN；先单独起 analysis-service 让 core 迁移跑完，再起其余 —— 与 worker 同时起会并发跑 migration 023 的 `CREATE TYPE`，撞 `pg_type` 唯一键）。同一镜像、同一用例在干净库上 **2 passed**。原红的后端证据：`store: row exists with different content for the same primary key: point[0] 600000.SH ohlcv_daily`（共享库里有 11-12 遗留的同步行）。做法见 `e2e/README.md`「在隔离栈 + 专用库上跑」。
 > - **两张 responsive 视觉红 = 过期基线 + 盲等，已分步收口**：先证渲染正确（连跑 5 次；移动端逐字节一致，平板仅 13 个圆角抗锯齿像素、通道差 1/255），把盲等换成终态断言；再逐张刷新 `dashboard-mobile`（旧基线是改版前「市场概览」，实际是 A-15「晨间简报」）与 `backtest-tablet`（旧基线仍带主题切换月亮图标与已删导航项）。全量 visual **14 passed**。与上一轮「整页空白属盲等 race」的判断合并为：那次是盲等放大的半渲染，这次内容层已确定性渲染，**过期基线**才是 diff 主因。
 > - 栈现状（2026-11-30 收尾）：已还原到共享库 `tellurion`（10 容器 healthy，`market.ohlcv_daily_qfq` 6,355,816 行 / `market.stocks` 5,925 / 交易日历 1,827）；`tellurion_e2e` 仅在需要排除数据积污时按 `e2e/README.md` 临时切换，用完切回。
+
+#### 2026-11-30 v2.0 B-05（只读历史腿）
+
+### UI-B05-FACTOR-HISTORY-READONLY · 因子研究页只读历史（保留「已退役」入口）[P2] ✅ 2026-11-30
+
+> 档 5（v2 门禁）· 来源：`tellurion-docs:docs/archive/odr/odr-076-p1b-block-and-p1d-p2a-split.md` D5 · 依赖：core `GET /api/factor-analytics/*`（已存在，`a45a11e`）
+
+- **① 目标**：把 `/factors` 从「纯退役说明页」升级为**只读历史页**：能查已有因子分析结果（列表 / 分位收益 / IC），仍不提供新建或启用。
+- **② 上下文（实测）**：core 的 `GET /api/factor-analytics/factors|:factor/returns|:factor/ic` 自 2026-11-11 起已生产装配（`cmd/analysis/handlers_factor_analytics.go`；`main.go:456-459` 注入 computer + store）；本仓主台账与子台账原写「core 读面不存在」是**过期陈述**。`/api/factors/:name` 仍 410（ADR-037/041），与新面不冲突（新面只暴露横截面聚合，不含单票因子值）。
+- **③ 要求**：① 新增只读 API 客户端（3 条方法，**不导出** compute）；② `/factors` 页保留原退役说明组件，下接只读历史区（因子摘要列表 + 选中因子的分位收益 / IC 表）；③ 空态「未登记」、失败显式错误 + 重试、切换因子失败时清空旧数据；④ 不出现 `VERIFIED` 徽标、不出现 Polars / Parquet / Barra 等未实现能力词。
+- **④ 约束与非目标**：**不接写面**（`POST /api/factor-analytics/compute`）—— 启用属退役状态机，另立单；不新增路由、不改侧栏标签（`UI-FACTOR-RESEARCH-LABEL` 的三处同名约束继续成立）；不做单因子裁决评分（无证据口径不凭空造分）。
+- **⑤ 验收**（可机械执行）：`src/pages/FactorCitation.test.ts`（4 例）与 `src/api/factorAnalytics.test.ts`（4 例）通过；全量 `npx vitest run` 62 文件 / 733 例全绿；`npm run typecheck` 0 error；`npm run lint` 0 error；覆盖率门（lines 64 / statements 63）实测 68.7 / 67.79；破坏验证：`showEmpty` 改恒 false ⇒ 空态与失败重试两例红，逐字节还原后复绿。
+- **⑥ 边界**：只读消费面在 UI；读面与聚合口径归 core；启用/新建的写面不在本单。
+- **施工记录（2026-11-30）**：新增 `web/src/api/factorAnalytics.ts`；重写 `web/src/pages/FactorCitation.vue`（保留 `components/factor/FactorCitation.vue` 退役说明不动，其 6 条测试未改全绿）。**未覆盖**：页面无显式窗口（`start`/`end`）入口，固定用 core 默认 90 天窗口；参数拼接由 api 用例覆盖。
 
 #### 2026-11-30 部署 / 迁移（跨仓登记）
 
