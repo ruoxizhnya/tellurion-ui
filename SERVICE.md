@@ -87,7 +87,7 @@ verified-by: 2026-11-12 `UI-RUNBOOK-GAP` 收口：`truth.runbook` 由 `null` 改
 - **影响面**：`degrading`——人无法操作，但后端、编排与自动化链路继续运行；已提交的作业不受影响。
 - **先确认（按顺序）**：
   1. 静态资源是否 200；不是则看 nginx 日志与镜像构建产物。
-  2. `/api/health` 是否 200；不是则问题在 core，不在本仓。
+  2. `/healthz` 是否 200（canonical；`/api/health` 只是带 Warning 的 deprecated alias）；不是则问题在 core，不在本仓。
   3. 只有某一族操作失败时，看该请求的响应码与 `docs/api-schema.md` 记录的消费面，判断是契约变化还是后端故障。
 - **升级路径**：`owner` → 跨仓争议 → core `docs/TASKS.md`
 - **runbook**：[`docs/runbook.md`](docs/runbook.md)（§1 三十秒分诊先判本仓还是 core；起停见 `README.md`「本地开发」）。
