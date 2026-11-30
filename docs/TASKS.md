@@ -60,7 +60,7 @@ verified-by: 2026-11-30 立单 `UI-XREPO-MIGRATION-023-COLDSTART`（空库冷启
 
 #### 2026-11-30 部署 / 迁移（跨仓登记）
 
-### UI-XREPO-MIGRATION-023-COLDSTART · 空库冷启动时 analysis 与 worker 并发跑迁移撞 `pg_type` 唯一键 [P1] ⬜
+### UI-XREPO-MIGRATION-023-COLDSTART · 空库冷启动时 analysis 与 worker 并发跑迁移撞 `pg_type` 唯一键 [P1] ✅ 2026-11-30 **已由 core 实现**（`tellurion` `8e6bdec`）
 
 > 档 5（部署/迁移）· 来源：2026-11-30 e2e 专用库冷启动实测 · **归属：`tellurion`（core）迁移层**；本仓只登记跨仓依赖并保留复现配方，不施工
 
@@ -70,6 +70,9 @@ verified-by: 2026-11-30 立单 `UI-XREPO-MIGRATION-023-COLDSTART`（空库冷启
 - **④ 约束与非目标**：不改迁移语义、不改已应用库的账本；不靠「重试 `up`」或人工顺序兜底；不动已发布镜像；不在 UI 仓改 core 代码。
 - **⑤ 验收**（可机械执行）：从空库冷启动、**不指定启动顺序**、并发起 analysis + worker（一条 `up -d --wait`）⇒ 10 容器 healthy、迁移账本只有一份 023 记录、`readyz=200`；破坏验证：把 advisory lock 去掉后同一实验必须复现 `pg_type_typname_nsp_index` 唯一键冲突。
 - **⑥ 边界**：迁移锁/幂等归 `tellurion`（core `pkg/storage` 迁移器 + `migrations/`）；本仓负责登记、复现配方（`e2e/README.md`「在隔离栈 + 专用库上跑」）与回归取证。core 接单后应把本单迁入 `tellurion/docs/TASKS.md`。
+- **施工记录（2026-11-30，core 侧已收口）**：本单已迁入 `tellurion/docs/TASKS.md` 的 `CORE-XREPO-MIGRATION-023-COLDSTART`（✅）。core 迁移器现在**账本建表与每条迁移事务开头都取** `pg_advisory_xact_lock(7215002)`（7215001 属 `pkg/auth` bootstrap，锁键已在注释里登记），拿锁后重读账本、已应用则跳过 DDL 只核指纹。core 提交 `8e6bdec`。
+  - **core 侧证据**（`go test -tags integration ./pkg/storage -run TestIntegration_MigrateColdStart`，临时空库、8 个迁移器并发）：账本无重复版本、023 恰好一份、023 的表确实建出；破坏验证去掉锁后稳定复现 `migration 001 failed（事务已回滚）: ERROR: duplicate key value violates unique constraint "pg_type_typname_nsp_index" (SQLSTATE 23505)`，还原后绿。
+  - **本仓后续**：容器腿（一条 `up -d --wait` 10 容器 healthy）由 core 台账如实标注为「未覆盖」（需为第二套栈单配宿主端口），本仓 `e2e/README.md` 的复现配方保留；如需补容器腿由 core 另跑一次性 override。
 
 #### 2026-11-13 五角审查 · 档 2（产品设计）
 
