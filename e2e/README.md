@@ -94,28 +94,35 @@ npm test                       # 同上
 禁止把红改成裸 `skip`。选择器优先 `data-testid`，不靠文案/DOM 位置（重构即碎）。
 当前存量：**0**（AUD-61 已于 2026-11-10 收口，见 `docs/archive/`）。
 
-## 在隔离栈 + 专用库（`tellurion_e2e`）上跑
+## 在隔离栈 + 专用库（`tellurion_e2e`）上跑 —— data-sync 套件的**标准姿势**
 
-隔离栈（`tellurion/deploy/compose/isolated-test.override.yml`）默认落在 `tellurion` 库；该库如果
+> 2026-11-30 起这是 data-sync 四件套（`data-sync.spec.ts` / `data-sync-error.spec.ts` /
+> `data-sync-schedule.spec.ts`）的**唯一可判据姿势**（`UI-E2E-SYNC-ISOLATION` 收口）。
+> 理由与实测见本节末尾「为什么必须是专用库」。
+
+隔离栈（`tellurion/deploy/compose/isolated-test.override.yml`）默认落在 `tellurion` 库；该库
 积了历史同步数据，`data-sync` 的两条会撞主键冲突
 （`row exists with different content for the same primary key: point[0] 600000.SH ohlcv_daily`）——
-这是数据积污，不是代码缺陷。要在干净库上复现/排除，用专用库跑；**仓内 compose 不改**，
+这是数据积污，不是代码缺陷。要稳定跑，用专用库；**仓内 compose 不改**，
 用仓外临时覆盖（`%TEMP%\tellurion-e2e-db.yml`）：
 
 ```powershell
-# 1) 在隔离 pg 容器里建专用库
+# 1) 在隔离 pg 容器里建专用库（已存在会报 duplicate database，无害）
 docker exec tellurion-next-pg-1 psql -U postgres -c "CREATE DATABASE tellurion_e2e"
 
 # 2) 写仓外临时覆盖 %TEMP%\tellurion-e2e-db.yml（内容见下），然后带上它起栈
 $env:RATE_LIMIT_PER_MINUTE='100000'; $env:ORCHESTRATION_URL='http://orchestration:8088'
-# 2a) 先单独起 analysis-service 让 core 迁移跑完（与 worker 同时起会并发跑
-#     migration 023 的 CREATE TYPE，撞 pg_type 唯一键）
+# 2a) 先单独起 analysis-service 让 core 迁移跑完（容器腿的并发迁移已由 core
+#     8e6bdec 的 advisory lock 兜住，这里保留顺序只为缩短 `--wait` 的等待）
 docker compose -p tellurion-next -f docker-compose.yml -f deploy/compose/isolated-test.override.yml -f "$env:TEMP\tellurion-e2e-db.yml" --profile full --profile orchestration-worker up -d --no-deps analysis-service
 # 2b) 再起其余
 docker compose -p tellurion-next -f docker-compose.yml -f deploy/compose/isolated-test.override.yml -f "$env:TEMP\tellurion-e2e-db.yml" --profile full --profile orchestration-worker up -d --wait
 
 # 3) 干净库上跑
-npx playwright test tests/data-sync.spec.ts
+npx playwright test tests/data-sync.spec.ts tests/data-sync-error.spec.ts tests/data-sync-schedule.spec.ts
+
+# 4) 收工还原到共享库（用原两条 -f，不再带临时覆盖）
+docker compose -p tellurion-next -f docker-compose.yml -f deploy/compose/isolated-test.override.yml --profile full --profile orchestration-worker up -d --wait
 ```
 
 临时覆盖只改库名/DSN，其余继承隔离层与根 compose：
@@ -151,3 +158,31 @@ services:
 
 注意：干净库没有行情/策略夹具，跑 `backtest-engine` / `review-desk` 这类用例前要先补种子
 （回测、血缘、审阅台都需要真实 run）；`data-sync` 自己会同步数据，是唯一能在空库上跑绿的一组。
+
+### 为什么必须是专用库（`UI-E2E-SYNC-ISOLATION` 的结论）
+
+data-service 的同步 worker 是**单进程串行 + 全局 FIFO 队列**：`ClaimJob`
+（`tellurion-data:internal/sync/pg_store.go`）按 `created_at` 取最早一条 pending，
+一条全市场 `ohlcv_daily` 实测 14m15s / 577,548 行。窄 scope 只能把**单条作业**做小，
+改不了「前面的全市场作业还没跑完」这件事——所以隔离必须发生在**队列**这一层。
+
+四条候选与取舍：
+
+| 方案 | 结论 |
+|---|---|
+| e2e 侧窄 scope（已有）+ 清理遗留 | **采纳（辅助）**：窄 scope 保留；`afterAll` 取消本套件遗留的 pending，`beforeAll` 断言 worker 在跑 |
+| **专用库 = 专用队列** | **采纳（主方案）**：套件跑在 `tellurion_e2e`，与共享栈的全市场积压不是同一个队列 |
+| data 侧加 `lane`/`priority`/worker 并发度 | **不采纳**：`lane`/`priority` 要为测试给生产契约面加字段（本单边界明写「data 侧配合项另报」）；单纯提并发度治不了 FIFO 积压（多出的 worker 也会先领走积压里的第二条全市场作业） |
+| 放宽 30s 上限 / 加 sleep | **禁止**：那是把「排队等候」伪装成「慢慢会过」 |
+
+**取证（2026-11-30，同一镜像、同一用例、同一栈，只换库名）**：
+
+- 专用库 `tellurion_e2e`：**23 passed / 28.1s**（三份 spec 全绿）；
+- 还原共享库 `tellurion`（积污）：**21 passed / 2 failed / 50.1s**，两条红正是
+  `API: Create sync job → Execute → Complete → Verify` 与 `SSE: Real-time progress updates`，
+  后端证据 `store: row exists with different content for the same primary key: point[0] 600000.SH ohlcv_daily`。
+
+**残留边界（如实登记，不掩盖）**：如果**专用库里本身**被塞进一条全市场作业，
+本套件仍会排队等它——那时红是「环境条件」，`helpers/syncQueue.ts` 的
+`expectJobTerminal` 会把 `pending/running` 条数、最老 pending 等待秒数与全市场级作业 id
+写进失败消息，一眼可分「排队」与「作业真失败」。不要把这种红当 UI 缺陷。

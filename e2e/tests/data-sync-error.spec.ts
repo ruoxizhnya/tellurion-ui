@@ -1,12 +1,31 @@
 import { test, expect } from '@playwright/test';
 import { apiRequest, waitForBackendReady } from '../helpers/api';
 import { isolateTestEnvironment } from '../helpers/isolation';
+import {
+  assertSyncWorkerRunning,
+  cancelLeftoverPending,
+  createSyncJob,
+  expectJobTerminal,
+  pollJob,
+} from '../helpers/syncQueue';
 
 test.describe('D7-30: Data Sync — Failure Retry & Error Handling', () => {
+
+  const createdJobs: string[] = [];
 
   test.beforeAll(async () => {
     const ready = await waitForBackendReady(60000);
     expect(ready).toBe(true);
+    const ctx = await apiRequest();
+    await assertSyncWorkerRunning(ctx);
+    await ctx.dispose();
+  });
+
+  test.afterAll(async () => {
+    const ctx = await apiRequest();
+    const leftovers = await cancelLeftoverPending(ctx, createdJobs);
+    expect(leftovers, `afterAll 未能取消的遗留 pending：${leftovers.join(',')}`).toEqual([]);
+    await ctx.dispose();
   });
 
   test.beforeEach(async ({ page }) => {
@@ -20,36 +39,22 @@ test.describe('D7-30: Data Sync — Failure Retry & Error Handling', () => {
     // ValidateJobScope）：空 params 会被当「无范围的空转」直接拒。
     const ctx = await apiRequest();
 
-    const res = await ctx.post('/api/sync/jobs', {
-      data: {
-        job_type: 'invalid_type',
-        params: {
-          symbols: ['600000.SH'],
-          start_date: '2024-01-01',
-          end_date: '2024-01-31',
-        },
+    const res = await createSyncJob(ctx, {
+      job_type: 'invalid_type',
+      params: {
+        symbols: ['600000.SH'],
+        start_date: '2024-01-01',
+        end_date: '2024-01-31',
       },
-    });
+    }, createdJobs);
 
     expect(res.status()).toBe(202);
     const created = await res.json();
     const jobId = created.id;
     expect(typeof jobId).toBe('string');
 
-    let failedJob: any = null;
-    const deadline = Date.now() + 30000;
-    while (Date.now() < deadline) {
-      const pollRes = await ctx.get(`/api/sync/jobs/${jobId}`);
-      if (pollRes.status() === 200) {
-        const pollBody = await pollRes.json();
-        if (pollBody.status === 'failed') {
-          failedJob = pollBody;
-          break;
-        }
-      }
-      await new Promise(r => setTimeout(r, 1000));
-    }
-    expect(failedJob, '未知 job_type 的作业未在 30s 内 failed').toBeTruthy();
+    const failedJob = await expectJobTerminal(ctx, jobId, { within: '未知 job_type 必失败' });
+    expect(failedJob.status).toBe('failed');
     expect(failedJob.error_message.length).toBeGreaterThan(0);
 
     await ctx.dispose();
@@ -108,16 +113,14 @@ test.describe('D7-30: Data Sync — Failure Retry & Error Handling', () => {
     // 契约，不依赖库内容量。
     const ctx = await apiRequest();
 
-    const createRes = await ctx.post('/api/sync/jobs', {
-      data: {
-        job_type: 'ohlcv_daily',
-        params: {
-          symbols: [],
-          start_date: '2024-01-01',
-          end_date: '2024-12-31',
-        },
+    const createRes = await createSyncJob(ctx, {
+      job_type: 'ohlcv_daily',
+      params: {
+        symbols: [],
+        start_date: '2024-01-01',
+        end_date: '2024-12-31',
       },
-    });
+    }, createdJobs);
 
     expect(createRes.status()).toBe(202);
     const createBody = await createRes.json();
@@ -136,34 +139,21 @@ test.describe('D7-30: Data Sync — Failure Retry & Error Handling', () => {
     // 失败源与上一条同源：`invalid_type` 带明确范围时受理门放行、执行器以
     // "connector declaration missing" 失败——不碰配额、确定性。空 params 在
     // 受理门就会被 ValidateJobScope 拒成 400，必须带上 symbols/日期。
-    const createRes = await ctx.post('/api/sync/jobs', {
-      data: {
-        job_type: 'invalid_type',
-        params: {
-          symbols: ['600000.SH'],
-          start_date: '2024-01-01',
-          end_date: '2024-01-31',
-        },
+    const createRes = await createSyncJob(ctx, {
+      job_type: 'invalid_type',
+      params: {
+        symbols: ['600000.SH'],
+        start_date: '2024-01-01',
+        end_date: '2024-01-31',
       },
-    });
+    }, createdJobs);
 
     expect(createRes.status()).toBe(202);
     const createBody = await createRes.json();
     const jobId = createBody.id;
 
     const waitFailedWithRetry = async (wantRetry: number) => {
-      const deadline = Date.now() + 30000;
-      while (Date.now() < deadline) {
-        const pollRes = await ctx.get(`/api/sync/jobs/${jobId}`);
-        if (pollRes.status() === 200) {
-          const pollBody = await pollRes.json();
-          if (pollBody.status === 'failed' && pollBody.retry_count === wantRetry) {
-            return pollBody;
-          }
-        }
-        await new Promise(r => setTimeout(r, 1000));
-      }
-      return null;
+      return pollJob(ctx, jobId, (body: any) => body.status === 'failed' && body.retry_count === wantRetry);
     };
 
     const finalJob: any = await waitFailedWithRetry(0);
@@ -205,31 +195,20 @@ test.describe('D7-30: Data Sync — Failure Retry & Error Handling', () => {
     const ctx = await apiRequest();
 
     // Create a job that should succeed
-    const createRes = await ctx.post('/api/sync/jobs', {
-      data: {
-        job_type: 'stocks',
-        params: {},
-      },
-    });
+    const createRes = await createSyncJob(ctx, {
+      job_type: 'stocks',
+      params: {},
+    }, createdJobs);
 
     expect(createRes.status()).toBe(202);
     const createBody = await createRes.json();
     const jobId = createBody.id;
 
-    // Wait for job to complete
-    let completed = false;
-    const deadline = Date.now() + 30000;
-    while (Date.now() < deadline) {
-      const pollRes = await ctx.get(`/api/sync/jobs/${jobId}`);
-      if (pollRes.status() === 200) {
-        const pollBody = await pollRes.json();
-        if (pollBody.status === 'succeeded') {
-          completed = true;
-          break;
-        }
-      }
-      await new Promise(r => setTimeout(r, 1000));
-    }
+    // Wait for job to complete。必须到终态：等不到 = 环境/队列问题，用
+    // expectJobTerminal 的队列诊断报出来，不能静默跳过下面的断言。
+    const terminal = await expectJobTerminal(ctx, jobId, { within: 'stocks 参考数据' });
+    expect(['succeeded', 'failed']).toContain(terminal.status);
+    const completed = terminal.status === 'succeeded';
 
     if (completed) {
       // Try to retry a completed job
@@ -268,12 +247,10 @@ test.describe('D7-30: Data Sync — Failure Retry & Error Handling', () => {
     const promises = [];
     for (let i = 0; i < 5; i++) {
       promises.push(
-        ctx.post('/api/sync/jobs', {
-          data: {
-            job_type: 'stocks',
-            params: { index: i },
-          },
-        })
+        createSyncJob(ctx, {
+          job_type: 'stocks',
+          params: { index: i },
+        }, createdJobs)
       );
     }
 

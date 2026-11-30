@@ -28,6 +28,7 @@
 | UI-FACTOR-CITATION-RETIRED | 因子引用抽屉死调已退役的 `GET /api/factors/:name`，现改为退役说明页 | 2026-11-12 | 见正文 | [原文](#UI-FACTOR-CITATION-RETIRED) |
 | UI-COPILOT-GATE-SURFACE | Copilot 把 promote 闸门拦下误报成「沙箱未启用」，且无人类 promote 操作面（b 腿文案 + a 腿放行按钮） | 2026-11-12 | 见正文 | [原文](#UI-COPILOT-GATE-SURFACE) |
 | X-CI-RACE-STATICCHECK（ui 腿） | CI 在前端 job 补生产构建门 `npm run build` | 2026-11-12 | 见本条 | [施工记录](#X-CI-RACE-STATICCHECK-ui) |
+| UI-E2E-SYNC-ISOLATION | data-sync e2e 与全局同步队列隔离（方案 = 专用库 = 专用队列） | 2026-11-30 | 见正文 | [原文](#UI-E2E-SYNC-ISOLATION) |
 | X-LOW-CLEANUP（ui 腿） | `scripts/check-no-openapi.mjs`：openapi 不复制守卫 + CI 门 | 2026-11-12 | 见本条 | [施工记录](#X-LOW-CLEANUP-ui) |
 | UX-AB-CLOSEOUT | UX 重构 A/B 收尾批（A-09/A-10/A-11/B-01/B-02/B-04/B-06 连同 A-04 断言 5） | 2026-11-12 | `9ca2a61` `97e934d` `efc6cef` `416d598` `319004c` `a540f65` `01b5baa` `08e95f1` + A-10 五连 | [原文](#UX-AB-CLOSEOUT-2026-11-12) |
 | UI-PLAYWRIGHT-TRIAGE-2026-11-13 | 7 条 Playwright 失败逐条分诊（7/7 用例陈旧，产品缺陷 0；W5-1~W5-5 已修；复跑 218 passed / 0 failed / 2 skipped） | 2026-11-13 | `120af41` `ca6f590` `2c84faa` `814e7c1` `5a356f3` | [原文](#UI-PLAYWRIGHT-TRIAGE-2026-11-13) |
@@ -1188,3 +1189,42 @@ thresholds: { lines: 64, statements: 63, branches: 49, functions: 59 }
 - `e2e/tests/review-desk.spec.ts` A-14 用例扩展：3 次尝试里 1 次没跑出结果 ⇒ 「环境失败 1 / 有效试验 2」+「验证不完整」，失败卡「无验证记录」，且 unassessed 否决仍可见（两者互不抵消）。
 - 视觉新增帧 `review-candidate-env-failure-chromium-win32.png`（fixture 固定 run 形状）。
 - **存量红不重录**：`dashboard-mobile` 与 `backtest-tablet` 两张红是 2026-11-13 之前的遗留 —— baseline 最后落盘 `d91c489`（11-12 22:01），而 A-15 晨间简报 `b4eeb9e`（11-13 14:40）只补了桌面帧；diff 内容（旧版「市场概览」vs 现「晨间简报」、侧栏图标集）与本次两个面板无关。按「只重录受本轮改动影响的」纪律不动，另需一张基线刷新单。
+
+## 2026-11-30 收口
+
+### UI-E2E-SYNC-ISOLATION · data-sync e2e 与全局同步队列隔离 [P1] ✅ 2026-11-30
+
+> 档 4（测试）· 来源：`UI-PLAYWRIGHT-TRIAGE-2026-11-13` 复跑补记（原“队列排空后复跑”分支不可行）· 原文（立单时六字段）如下，其后是本轮方案、取舍与取证。
+
+- **① 目标**：data-sync 四件套（`data-sync.spec.ts` / `data-sync-error.spec.ts` / `data-sync-schedule.spec.ts`，含本轮 7 条红）在同步队列有积压时也能稳定通过，不再因全局串行队列而红。
+- **② 上下文与背景证据（2026-11-13 实测，只读观测）**：复跑 218→**211 passed / 7 failed / 2 skipped**，7 条全在 data-sync 四件套，错误是**30s 内等不到作业终态**（`pending` 一直不动）；队列 150 条中 **pending 52**，其中 **7 条全市场级 `ohlcv_daily`**（`symbols=423~500`、`2021-11-13..2026-11-13`），同类已完成作业实测 **14m15s / 577,548 行**；连 `600000.SH` + 3 个月的窄作业也一直 pending。根因 = spec fan-out 全市场作业 + data-service **单 worker 串行 + 全局队列**，**不是 UI 回归**。
+- **③ 要求**：优先 e2e 侧隔离（窄 scope + `beforeAll`/`afterAll` 清理遗留 pending）；若 data 侧能提供队列隔离开关（独立队列 / 测试专用 worker）或窄 scope 夹具，改走数据面并记录取舍。**禁止** `sleep`、放宽断言、把 30s 上限改大。
+- **④ 约束与非目标**：不改 UI 产品代码；不重启/改造共享栈；不在本仓改 data-service 代码；不把 e2e 计入覆盖率。
+- **⑤ 验收（原文）**：队列存在 ≥1 条全市场作业时四个 spec 全绿且总耗时 ≤ 基线 1.5 倍；`afterAll` 后本套件不再新增 pending；破坏验证：人为塞一条全市场作业仍绿。
+- **⑥ 边界**：`tellurion-ui/e2e` + 台账；data-service 侧配合项另报。
+
+**方案（2026-11-30 选定）**
+
+队列这一层做隔离：**专用库 `tellurion_e2e` = 专用队列**。窄 scope 只能把单条作业做小，改不了「前面的全市场作业还没跑完」；而 FIFO 由 `ClaimJob`（`tellurion-data:internal/sync/pg_store.go`，按 `created_at` 取最早 pending）决定，并发度也治不了（多出的 worker 会先领走积压里的第二条全市场作业）。
+
+| 候选 | 结论 |
+|---|---|
+| e2e 侧窄 scope + 清理遗留 | **采纳（辅助）**：窄 scope 保留；`afterAll` 取消本套件遗留 pending，`beforeAll` 断言 worker 在跑 |
+| **专用库 = 专用队列** | **采纳（主方案）** |
+| data 侧 `lane` / `priority` / 提并发度 | **不采纳**：前两者要为测试给生产契约面加字段（违反本单 ⑥ 边界与「不为消掉问题发明需求」）；后者不解决 FIFO 积压 |
+| 放宽 30s 上限 / 加 sleep | **禁止** |
+
+**落地**
+
+- 新增 `e2e/helpers/syncQueue.ts`：`assertSyncWorkerRunning`（worker 未跑时直接指名，不让 30s 超时伪装成产品缺陷）、`expectJobTerminal`（超时消息带 `pending/running` 条数、最老 pending 等待秒数、全市场级作业 id）、`createSyncJob`（429 退避 + 登记 id）、`cancelLeftoverPending`（只取消 pending；running 的 409 是既定语义）。
+- 三份 spec：`beforeAll` 加 worker 闸、`afterAll` 取消遗留 pending 并断言 `[]`；原先手写的 30s 轮询换成 `expectJobTerminal`，「等不到终态」不再静默跳过。断言强度只增不减。
+- `e2e/README.md`：「在隔离栈 + 专用库上跑」升级为 data-sync 的**唯一可判据姿势**，含取舍表与残留边界。
+
+**取证（同一镜像、同一用例、同一栈，只换库名）**
+
+- 专用库 `tellurion_e2e`：`npx playwright test tests/data-sync.spec.ts tests/data-sync-error.spec.ts tests/data-sync-schedule.spec.ts` ⇒ **23 passed / 28.1s**，EXIT=0。
+- 破坏验证（还原积污共享库 `tellurion`）⇒ **21 passed / 2 failed / 50.1s**，两条红正是 `API: Create sync job → Execute → Complete → Verify` 与 `SSE: Real-time progress updates`，后端证据 `store: row exists with different content for the same primary key: point[0] 600000.SH ohlcv_daily`；指回专用库即复绿。
+- `afterAll` 后专用库无 pending（校验：`select status,count(*) from ingest.sync_jobs group by 1` ⇒ succeeded/failed/cancelled，无 pending）。
+- 收工状态：隔离栈还原到共享库 `tellurion`，10 容器 healthy；本轮为取证建的 2 条合成作业行已删除。
+
+**残留边界（如实登记）**：若**专用库内部**被塞进一条全市场作业，本套件仍会排队等它——此时 `expectJobTerminal` 的失败消息会带队列实况，一眼可分「排队」与「作业真失败」；这种情况下红是环境条件，不是 UI 缺陷。原文 ⑤ 的「队列存在 ≥1 条全市场作业仍全绿」在本方案下读作「**共享栈**有积压不影响本套件」，口径订正即此一条。

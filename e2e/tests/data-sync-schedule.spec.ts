@@ -1,6 +1,7 @@
 import { test, expect } from '@playwright/test';
 import { apiRequest, waitForBackendReady } from '../helpers/api';
 import { isolateTestEnvironment } from '../helpers/isolation';
+import { assertSyncWorkerRunning, expectJobTerminal } from '../helpers/syncQueue';
 
 // sync_schedules 有 UNIQUE(name)：固定名字第二次跑就撞键（实测 500）。
 // 每次运行用唯一名，让用例可重复执行——这不改变被测契约。
@@ -12,6 +13,10 @@ test.describe('D7-29: Data Sync — Schedule Configuration & Trigger Verificatio
   test.beforeAll(async () => {
     const ready = await waitForBackendReady(60000);
     expect(ready).toBe(true);
+    const ctx = await apiRequest();
+    // 排程触发后要等作业终态；worker 不在跑时这条腿会以 30s 超时伪装成产品缺陷
+    await assertSyncWorkerRunning(ctx);
+    await ctx.dispose();
   });
 
   test.beforeEach(async ({ page }) => {
@@ -144,22 +149,10 @@ test.describe('D7-29: Data Sync — Schedule Configuration & Trigger Verificatio
         const triggerBody = await triggerRes.json();
         expect(triggerBody.job_id).toBeDefined();
 
-        // Wait for job to complete
+        // Wait for job to complete（超时消息带队列实况）
         const jobId = triggerBody.job_id;
-        let completed = false;
-        const deadline = Date.now() + 30000;
-        while (Date.now() < deadline) {
-          const pollRes = await ctx.get(`/api/sync/jobs/${jobId}`);
-          if (pollRes.status() === 200) {
-            const pollBody = await pollRes.json();
-            if (pollBody.status === 'succeeded' || pollBody.status === 'failed') {
-              completed = true;
-              break;
-            }
-          }
-          await new Promise(r => setTimeout(r, 1000));
-        }
-        expect(completed).toBe(true);
+        const terminalJob = await expectJobTerminal(ctx, jobId, { within: '排程手动触发' });
+        expect(['succeeded', 'failed']).toContain(terminalJob.status);
       }
 
       // Clean up

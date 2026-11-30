@@ -1,12 +1,32 @@
 import { test, expect } from '@playwright/test';
 import { apiRequest, API, waitForBackendReady } from '../helpers/api';
 import { isolateTestEnvironment } from '../helpers/isolation';
+import {
+  assertSyncWorkerRunning,
+  cancelLeftoverPending,
+  createSyncJob,
+  expectJobTerminal,
+} from '../helpers/syncQueue';
 
 test.describe('D7-28: Data Sync — Full Workflow (Create → Execute → Complete → Verify)', () => {
+
+  // 本套件建的作业 id：afterAll 取消仍 pending 的那些，不给下一次运行留垃圾
+  const createdJobs: string[] = [];
 
   test.beforeAll(async () => {
     const ready = await waitForBackendReady(60000);
     expect(ready).toBe(true);
+    const ctx = await apiRequest();
+    // worker 不在跑 ⇒ 作业永远 pending，后面的 30s 超时会指向错误的仓库
+    await assertSyncWorkerRunning(ctx);
+    await ctx.dispose();
+  });
+
+  test.afterAll(async () => {
+    const ctx = await apiRequest();
+    const leftovers = await cancelLeftoverPending(ctx, createdJobs);
+    expect(leftovers, `afterAll 未能取消的遗留 pending：${leftovers.join(',')}`).toEqual([]);
+    await ctx.dispose();
   });
 
   test.beforeEach(async ({ page }) => {
@@ -21,16 +41,14 @@ test.describe('D7-28: Data Sync — Full Workflow (Create → Execute → Comple
     // 响应直接是 job 对象（`id` 不是 `job_id`），终态是 `succeeded`
     // （不是 `completed`）。job_type 的取值 = connector 声明的 data_type，
     // 日线是 `ohlcv_daily`（`ohlcv` / `ohlcv_daily_qfq` 都接不了单）。
-    const createRes = await ctx.post('/api/sync/jobs', {
-      data: {
-        job_type: 'ohlcv_daily',
-        params: {
-          symbols: ['600000.SH'],
-          start_date: '2024-01-01',
-          end_date: '2024-03-31',
-        },
+    const createRes = await createSyncJob(ctx, {
+      job_type: 'ohlcv_daily',
+      params: {
+        symbols: ['600000.SH'],
+        start_date: '2024-01-01',
+        end_date: '2024-03-31',
       },
-    });
+    }, createdJobs);
 
     expect(createRes.status()).toBe(202);
     const createBody = await createRes.json();
@@ -44,19 +62,9 @@ test.describe('D7-28: Data Sync — Full Workflow (Create → Execute → Comple
     expect(statusBody.id).toBe(jobId);
     expect(['pending', 'running', 'succeeded']).toContain(statusBody.status);
 
-    // Step 3: Poll until job reaches a terminal state (with timeout)
-    let terminal = false;
-    const deadline = Date.now() + 30000;
-    while (Date.now() < deadline) {
-      const pollRes = await ctx.get(`/api/sync/jobs/${jobId}`);
-      const pollBody = await pollRes.json();
-      if (pollBody.status === 'succeeded' || pollBody.status === 'failed') {
-        terminal = true;
-        break;
-      }
-      await new Promise(r => setTimeout(r, 1000));
-    }
-    expect(terminal).toBe(true);
+    // Step 3: Poll until job reaches a terminal state（超时消息带队列实况）
+    const terminalJob = await expectJobTerminal(ctx, jobId, { within: 'D7-28 主流程' });
+    expect(['succeeded', 'failed']).toContain(terminalJob.status);
 
     // Step 4: Verify final state
     const finalRes = await ctx.get(`/api/sync/jobs/${jobId}`);
@@ -112,16 +120,14 @@ test.describe('D7-28: Data Sync — Full Workflow (Create → Execute → Comple
     const ctx = await apiRequest();
 
     // Create a job that takes some time
-    const createRes = await ctx.post('/api/sync/jobs', {
-      data: {
-        job_type: 'ohlcv_daily',
-        params: {
-          symbols: ['000001.SZ', '000002.SZ'],
-          start_date: '2024-01-01',
-          end_date: '2024-12-31',
-        },
+    const createRes = await createSyncJob(ctx, {
+      job_type: 'ohlcv_daily',
+      params: {
+        symbols: ['000001.SZ', '000002.SZ'],
+        start_date: '2024-01-01',
+        end_date: '2024-12-31',
       },
-    });
+    }, createdJobs);
 
     expect(createRes.status()).toBe(202);
     const createBody = await createRes.json();
@@ -151,16 +157,14 @@ test.describe('D7-28: Data Sync — Full Workflow (Create → Execute → Comple
     // （202）放行、执行器才报 "connector declaration missing"——不碰配额、结果
     // 确定。注意受理门现在还要「明确取数范围」（ValidateJobScope），空 params
     // 会直接 400 拿不到 id，所以必须带 symbols/日期。
-    const createRes = await ctx.post('/api/sync/jobs', {
-      data: {
-        job_type: 'invalid_type',
-        params: {
-          symbols: ['600000.SH'],
-          start_date: '2024-01-01',
-          end_date: '2024-01-31',
-        },
+    const createRes = await createSyncJob(ctx, {
+      job_type: 'invalid_type',
+      params: {
+        symbols: ['600000.SH'],
+        start_date: '2024-01-01',
+        end_date: '2024-01-31',
       },
-    });
+    }, createdJobs);
 
     expect(createRes.status()).toBe(202);
     const createBody = await createRes.json();
@@ -234,16 +238,14 @@ test.describe('D7-28: Data Sync — Full Workflow (Create → Execute → Comple
     const ctx = await apiRequest();
 
     // 用 ohlcv_daily 单票作业：它真的会 ReportProgress（stocks 批量作业不报进度）。
-    const createRes = await ctx.post('/api/sync/jobs', {
-      data: {
-        job_type: 'ohlcv_daily',
-        params: {
-          symbols: ['600000.SH'],
-          start_date: '2024-01-01',
-          end_date: '2024-03-31',
-        },
+    const createRes = await createSyncJob(ctx, {
+      job_type: 'ohlcv_daily',
+      params: {
+        symbols: ['600000.SH'],
+        start_date: '2024-01-01',
+        end_date: '2024-03-31',
       },
-    });
+    }, createdJobs);
 
     expect(createRes.status()).toBe(202);
     const createBody = await createRes.json();
