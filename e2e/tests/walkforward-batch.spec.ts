@@ -36,11 +36,29 @@ test.describe('走向验证与批量回测', () => {
     await expect(page.locator('[data-testid="batch-export"]')).toHaveCount(0)
   })
 
+  test('缺隔离带时拦下提交并说明原因（不发 POST）', async ({ page }) => {
+    await page.goto('/walkforward')
+    await page.waitForSelector('[data-testid="walkforward-batch-page"]', { timeout: 15000 })
+
+    await page.locator('[data-testid="wf-run"]').click()
+
+    // V-27：隔离带必填，页面不代填默认值 —— 缺了就在本地拦下并说明原因。
+    await expect(page.locator('[data-testid="wf-error"]')).toContainText('隔离带必填')
+    await expect(page.locator('[data-testid="wf-report"]')).toHaveCount(0)
+  })
+
   test('walk-forward 运行发出 POST /api/walkforward', async ({ page }) => {
     await page.goto('/walkforward')
     await page.waitForSelector('[data-testid="walkforward-batch-page"]', { timeout: 15000 })
 
     await page.locator('[data-testid="wf-strategy"] input').fill('ma_cross')
+    const purge = page.locator('[data-testid="wf-purge-days"] input')
+    await purge.fill('5')
+    await purge.press('Tab')
+    const embargo = page.locator('[data-testid="wf-embargo-days"] input')
+    await embargo.fill('2')
+    await embargo.press('Tab')
+
     const apiCall = page.waitForResponse(
       (res) => res.url().includes('/api/walkforward') && res.request().method() === 'POST',
     )
@@ -55,6 +73,11 @@ test.describe('走向验证与批量回测', () => {
       await expect(page.locator('[data-testid="wf-error"]')).toBeVisible()
     } else {
       await expect(page.locator('[data-testid="wf-report"]')).toBeVisible()
+      // 每份 200 报告都带 leakage_control：要么「已锁定」，要么显式
+      // 「本次不是有效样本外证据」—— 不允许两种都不出现。
+      await expect(
+        page.locator('[data-testid="wf-leakage-valid"], [data-testid="wf-leakage-invalid"]'),
+      ).toBeVisible()
     }
   })
 })

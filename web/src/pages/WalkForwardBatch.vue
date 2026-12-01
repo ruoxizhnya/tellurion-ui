@@ -59,7 +59,36 @@
                 <n-input-number v-model:value="wf.stepDays" :min="1" class="full" />
               </n-form-item>
             </n-gi>
+            <n-gi>
+              <n-form-item label="Purge（交易日，必填）">
+                <n-input-number
+                  v-model:value="wf.purgeDays"
+                  :min="0"
+                  :precision="0"
+                  class="full"
+                  placeholder="训练段尾部切除"
+                  data-testid="wf-purge-days"
+                />
+              </n-form-item>
+            </n-gi>
+            <n-gi>
+              <n-form-item label="Embargo（交易日，必填）">
+                <n-input-number
+                  v-model:value="wf.embargoDays"
+                  :min="0"
+                  :precision="0"
+                  class="full"
+                  placeholder="训练与测试之间额外空出"
+                  data-testid="wf-embargo-days"
+                />
+              </n-form-item>
+            </n-gi>
           </n-grid>
+          <n-alert type="default" :bordered="false" class="hint" data-testid="wf-band-hint">
+            隔离带必须由你显式给出，页面不代填默认值：purge + embargo 合计需 ≥1 个交易日。
+            后端对「缺字段 / 两项皆 0 / 负数」直接回 400 且不产出报告 —— gap=0 的滚动前向报告
+            不能作为样本外证据。
+          </n-alert>
           <n-space>
             <n-button type="primary" :loading="wfRunning" data-testid="wf-run" @click="handleWalkForward">
               运行
@@ -67,6 +96,66 @@
             <span v-if="wfError" class="error-text" data-testid="wf-error">{{ wfError }}</span>
           </n-space>
           <div v-if="wfReport" class="report" data-testid="wf-report">
+            <!-- 先给「能不能当样本外证据」的结论，再谈指标：oos_valid=false 的报告
+                 指标再好看也只是稳健性参考。 -->
+            <n-alert
+              v-if="!wfReport.leakage_control"
+              type="warning"
+              title="本次运行没有自证块"
+              :bordered="false"
+              data-testid="wf-leakage-missing"
+            >
+              响应里没有 <code>leakage_control</code>：隔离带与测试窗锁都无法自证，
+              本报告不得作为样本外证据。
+            </n-alert>
+            <template v-else>
+              <n-alert
+                v-if="!isLockedEvidence(wfReport.leakage_control)"
+                type="error"
+                title="本次不是有效样本外证据"
+                data-testid="wf-leakage-invalid"
+              >
+                <div>
+                  oos_valid = {{ wfReport.leakage_control.oos_valid }}，oos_status =
+                  {{ wfReport.leakage_control.oos_status }}。只有
+                  oos_status=locked 且 oos_valid=true 的报告才能当作样本外证据。
+                </div>
+                <ul v-if="wfReport.leakage_control.warnings?.length" class="leakage-warnings">
+                  <li v-for="w in wfReport.leakage_control.warnings" :key="w">{{ w }}</li>
+                </ul>
+              </n-alert>
+              <n-alert
+                v-else
+                type="success"
+                :bordered="false"
+                data-testid="wf-leakage-valid"
+              >
+                样本外证据：测试窗已锁定（oos_status=locked，oos_valid=true），隔离带已生效。
+              </n-alert>
+              <div class="leakage-grid" data-testid="wf-leakage">
+                <div class="leakage-row">
+                  <span class="leakage-label">隔离带</span>
+                  <span class="leakage-value" data-testid="wf-leakage-band">
+                    purge {{ wfReport.leakage_control.purge_embargo.purge_days }} /
+                    embargo {{ wfReport.leakage_control.purge_embargo.embargo_days }} /
+                    gap {{ wfReport.leakage_control.purge_embargo.gap_days }} 个交易日 ·
+                    来源 {{ wfReport.leakage_control.purge_embargo.source }}
+                  </span>
+                </div>
+                <div class="leakage-row">
+                  <span class="leakage-label">测试窗锁</span>
+                  <span class="leakage-value" data-testid="wf-leakage-lock">
+                    {{ lockText(wfReport.leakage_control) }}
+                  </span>
+                </div>
+                <div v-if="wfReport.leakage_control.test_window_lock.digest" class="leakage-row">
+                  <span class="leakage-label">锁 Digest</span>
+                  <span class="leakage-value leakage-digest" data-testid="wf-leakage-digest">
+                    {{ wfReport.leakage_control.test_window_lock.digest }}
+                  </span>
+                </div>
+              </div>
+            </template>
             <n-alert
               v-if="wfReport.undefined_metrics?.length"
               type="warning"
@@ -113,7 +202,7 @@
             </n-gi>
             <n-gi>
               <n-form-item label="同时跑 walk-forward">
-                <n-switch v-model:value="batch.runWF" />
+                <n-switch v-model:value="batch.runWF" data-testid="batch-runwf" />
               </n-form-item>
             </n-gi>
             <n-gi>
@@ -125,7 +214,39 @@
                 </n-space>
               </n-form-item>
             </n-gi>
+            <n-gi v-if="batch.runWF">
+              <n-form-item label="WF purge / embargo（必填）">
+                <n-space>
+                  <n-input-number
+                    v-model:value="batch.wfPurge"
+                    :min="0"
+                    :precision="0"
+                    placeholder="purge"
+                    style="width: 80px"
+                    data-testid="batch-wf-purge"
+                  />
+                  <n-input-number
+                    v-model:value="batch.wfEmbargo"
+                    :min="0"
+                    :precision="0"
+                    placeholder="embargo"
+                    style="width: 80px"
+                    data-testid="batch-wf-embargo"
+                  />
+                </n-space>
+              </n-form-item>
+            </n-gi>
           </n-grid>
+          <n-alert
+            v-if="batch.runWF"
+            type="default"
+            :bordered="false"
+            class="hint"
+            data-testid="batch-band-hint"
+          >
+            隔离带不代填默认值：purge + embargo 合计需 ≥1 个交易日，缺配置后端整批 400。
+            批量侧不签发测试窗锁，其 walk-forward 只作稳健性参考，不是样本外证据。
+          </n-alert>
           <n-form-item label="tasks（JSON 数组；字段见 BatchTask）">
             <n-input
               v-model:value="batch.tasksText"
@@ -150,6 +271,16 @@
                 下载 json
               </n-button>
             </n-space>
+            <n-alert
+              v-if="batchLeakageWarnings.length"
+              type="error"
+              title="本批 walk-forward 不是有效样本外证据"
+              data-testid="batch-leakage-invalid"
+            >
+              <ul class="leakage-warnings">
+                <li v-for="w in batchLeakageWarnings" :key="w">{{ w }}</li>
+              </ul>
+            </n-alert>
             <n-grid v-if="batchReport.summary" :cols="5" :x-gap="12" class="report-stats">
               <n-gi><n-statistic label="任务" :value="batchReport.summary.total_tasks" /></n-gi>
               <n-gi><n-statistic label="成功" :value="batchReport.summary.success_count" /></n-gi>
@@ -173,7 +304,7 @@
 </template>
 
 <script setup lang="ts">
-import { h, reactive, ref } from 'vue'
+import { computed, h, reactive, ref } from 'vue'
 import type { DataTableColumns } from 'naive-ui'
 import {
   NAlert,
@@ -203,6 +334,8 @@ import {
   type BatchReport,
   type BatchResult,
   type BatchTask,
+  type LeakageControl,
+  type PurgeEmbargoSpec,
   type UndefinedMetric,
   type WalkForwardReport,
   type WalkForwardWindow,
@@ -219,10 +352,46 @@ const wf = reactive({
   trainDays: 250,
   testDays: 60,
   stepDays: 60,
+  // 隔离带必须由用户显式给出：null = 没填。**不设静默默认值** —— 后端对
+  // 缺字段 / 两项皆 0 直接 400，代填一个数字等于替用户决定「隔离多少」。
+  purgeDays: null as number | null,
+  embargoDays: null as number | null,
 })
 const wfRunning = ref(false)
 const wfError = ref('')
 const wfReport = ref<WalkForwardReport | null>(null)
+
+/**
+ * 把表单里的隔离带收成请求体，或给出拦截原因。
+ *
+ * 与后端 `PurgeEmbargoSpec.Validate()` 同口径：非负整数、合计 ≥1；额外多一条
+ * 「没填」—— 后端只会说「缺字段」，这里要把「为什么不能留空」讲给用户听。
+ */
+function resolveBand(
+  purgeDays: number | null,
+  embargoDays: number | null,
+): { band: PurgeEmbargoSpec; error: '' } | { band: null; error: string } {
+  if (purgeDays === null || embargoDays === null) {
+    return {
+      band: null,
+      error:
+        '隔离带必填：请填写 Purge 与 Embargo 天数（交易日）。' +
+        '没有隔离带的 walk-forward 报告不能作为样本外证据，后端会直接回 400。',
+    }
+  }
+  if (!Number.isInteger(purgeDays) || !Number.isInteger(embargoDays) || purgeDays < 0 || embargoDays < 0) {
+    return { band: null, error: '隔离带必须是 ≥0 的整数（交易日）' }
+  }
+  if (purgeDays + embargoDays < 1) {
+    return {
+      band: null,
+      error:
+        '隔离带 purge 与 embargo 合计需 ≥1 个交易日：两项皆 0 等于没有隔离带，' +
+        '后端会回 400 且不产出报告。',
+    }
+  }
+  return { band: { purge_days: purgeDays, embargo_days: embargoDays }, error: '' }
+}
 
 async function handleWalkForward() {
   wfError.value = ''
@@ -232,6 +401,11 @@ async function handleWalkForward() {
     .filter(Boolean)
   if (!wf.strategy.trim() || pool.length === 0) {
     wfError.value = '策略与股票池必填'
+    return
+  }
+  const { band, error } = resolveBand(wf.purgeDays, wf.embargoDays)
+  if (!band) {
+    wfError.value = error
     return
   }
   wfRunning.value = true
@@ -250,6 +424,7 @@ async function handleWalkForward() {
         // 0 = 由后端取 train/2（handlers_walkforward.go:60-62）。
         MinTrainDays: 0,
       },
+      purge_embargo: band,
     })
   } catch (e) {
     wfReport.value = null
@@ -287,6 +462,9 @@ const batch = reactive({
   wfTrain: 252,
   wfTest: 63,
   wfStep: 63,
+  // 同 walk-forward：只开 run_walk_forward 时才要求，且不代填默认值。
+  wfPurge: null as number | null,
+  wfEmbargo: null as number | null,
   tasksText: JSON.stringify(
     [
       {
@@ -325,6 +503,16 @@ async function handleBatch() {
     batchError.value = 'tasks 超过 100 个（后端上限）'
     return
   }
+  // run_walk_forward=true 时隔离带是硬前置：缺了整批 400，所以先在本地拦下。
+  let band: PurgeEmbargoSpec | null = null
+  if (batch.runWF) {
+    const resolved = resolveBand(batch.wfPurge, batch.wfEmbargo)
+    if (!resolved.band) {
+      batchError.value = resolved.error
+      return
+    }
+    band = resolved.band
+  }
   batchRunning.value = true
   try {
     batchReport.value = await runBatch({
@@ -335,6 +523,7 @@ async function handleBatch() {
         wf_train_days: batch.wfTrain,
         wf_test_days: batch.wfTest,
         wf_step_days: batch.wfStep,
+        ...(band ? { wf_purge_days: band.purge_days, wf_embargo_days: band.embargo_days } : {}),
       },
     })
     batchId.value = batchReport.value.batch_id
@@ -415,8 +604,63 @@ const batchColumns: DataTableColumns<BatchResult> = [
     render: (row) => fmt(row.result?.annual_return),
   },
   { title: '评级', key: 'grade', width: 80, render: (row) => row.score?.grade ?? '—' },
+  {
+    title: '样本外',
+    key: 'oos_evidence',
+    width: 130,
+    render: (row) => {
+      if (!row.walk_forward) return '—'
+      const lc = row.leakage_control
+      if (!lc) return h(NTag, { size: 'small', type: 'warning' }, { default: () => '未自证' })
+      return isLockedEvidence(lc)
+        ? h(NTag, { size: 'small', type: 'success' }, { default: () => '有效（已锁定）' })
+        : h(NTag, { size: 'small', type: 'error' }, { default: () => '不是样本外证据' })
+    },
+  },
   { title: '错误', key: 'error', ellipsis: { tooltip: true }, render: (row) => row.error || '—' },
 ]
+
+/**
+ * 样本外结论是否立得住：`oos_valid` 与 `oos_status` 必须**同时**成立。
+ * 只看其中一个会把「批量侧 unlocked」或「gap=0 却自称 valid」读成有效证据。
+ */
+function isLockedEvidence(control: LeakageControl): boolean {
+  return control.oos_valid === true && control.oos_status === 'locked'
+}
+
+/** 锁的自述：未锁定时不显示 digest/折数（那几个字段本来就没有）。 */
+function lockText(control: LeakageControl): string {
+  const lock = control.test_window_lock
+  if (!lock.locked) return '未锁定（本次没有测试窗锁）'
+  const folds = lock.folds === undefined ? '折数未登记' : `${lock.folds} 折`
+  const issuer = lock.issuer || '签发方未登记'
+  const issuedAt = lock.issued_at || '签发时间未登记'
+  return `已锁定 · ${folds} · ${issuer} · ${issuedAt}`
+}
+
+/**
+ * 批量结果里「不是有效样本外证据」的逐条说明。
+ *
+ * 批量引擎不签发测试窗锁 ⇒ 恒 unlocked；这里据实列出来，而不是只在表里
+ * 打一个不显眼的标签。
+ */
+const batchLeakageWarnings = computed<string[]>(() => {
+  const out: string[] = []
+  for (const row of batchReport.value?.results ?? []) {
+    if (!row.walk_forward) continue
+    const lc = row.leakage_control
+    if (!lc) {
+      out.push(`${row.task_id}：响应没有 leakage_control 自证块，不得作为样本外证据`)
+      continue
+    }
+    if (isLockedEvidence(lc)) continue
+    out.push(
+      `${row.task_id}：oos_valid=${lc.oos_valid} / oos_status=${lc.oos_status}，不得作为样本外证据`,
+    )
+    for (const w of lc.warnings ?? []) out.push(`${row.task_id}：${w}`)
+  }
+  return out
+})
 
 /**
  * 未定义（null）与「没有这个值」（undefined）必须分开：前者是后端点名的
@@ -466,6 +710,43 @@ function errText(e: unknown): string {
 
 .report-stats {
   margin-top: 4px;
+}
+
+.leakage-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(360px, 1fr));
+  gap: 4px 16px;
+}
+
+.leakage-row {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.leakage-label {
+  font-size: 11px;
+  color: var(--q-text3);
+}
+
+.leakage-value {
+  font-size: 12px;
+  color: var(--q-text);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Digest 是长指纹：允许换行，不截断成看不出是哪一把锁 */
+.leakage-digest {
+  font-family: var(--q-mono);
+  font-size: 11px;
+  word-break: break-all;
+}
+
+.leakage-warnings {
+  margin: 4px 0 0;
+  padding-left: 18px;
+  font-size: 12px;
 }
 
 .error-text {

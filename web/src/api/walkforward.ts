@@ -21,6 +21,18 @@ export interface WalkForwardParams {
   MinTrainDays: number
 }
 
+/**
+ * 训练段与测试段之间的泄漏隔离带（`pkg/backtest/walkforward/purge_embargo.go`）。
+ *
+ * purge 从训练段尾部切除，embargo 在训练结束到测试开始之间额外空出；单位都是
+ * 交易日。**没有默认值可代填**：后端对缺字段、两项皆 0、任一为负一律 400 且不
+ * 产出报告（gap=0 的报告不能作为样本外证据）。
+ */
+export interface PurgeEmbargoSpec {
+  purge_days: number
+  embargo_days: number
+}
+
 export interface WalkForwardRequest {
   strategy: string
   stock_pool: string[]
@@ -30,6 +42,8 @@ export interface WalkForwardRequest {
   risk_free_rate?: number
   strategy_params?: Record<string, number | string | boolean>
   walk_forward_params: WalkForwardParams
+  /** 必填：后端不代填默认值，缺省即 400。 */
+  purge_embargo: PurgeEmbargoSpec
 }
 
 export interface BacktestResultLite {
@@ -72,6 +86,42 @@ export interface UndefinedMetric {
   reason: string
 }
 
+/**
+ * 泄漏控制自证块（V-27）。每份 200 报告都带，用来回答「这份结论能不能当
+ * 样本外证据」：
+ *
+ *   - `oos_status: 'locked'` 且 `oos_valid: true` —— 服务端已签发并复判测试窗
+ *     锁、隔离带 gap ≥1，结论才立得住；
+ *   - `oos_status: 'unlocked'` / `oos_valid: false` —— 没有测试窗锁（批量侧恒为
+ *     这一类），报告不得声称「OOS 有效」，`warnings` 会写原因。
+ *
+ * 拒绝态不在这两个值里：缺隔离带 / 改参 / 带客户端锁都是 400，不产出报告。
+ */
+export interface LeakageControl {
+  purge_embargo: PurgeEmbargoAttestation
+  test_window_lock: TestWindowLockAttestation
+  oos_valid: boolean
+  oos_status: 'locked' | 'unlocked'
+  warnings?: string[]
+}
+
+/** 本次真正生效的隔离带及其来源（`request` / `batch_config`）。 */
+export interface PurgeEmbargoAttestation {
+  purge_days: number
+  embargo_days: number
+  gap_days: number
+  source: string
+}
+
+/** 测试窗锁状态：锁是什么、几折、谁签发、何时。批量侧恒 `locked: false`。 */
+export interface TestWindowLockAttestation {
+  locked: boolean
+  digest?: string
+  folds?: number
+  issuer?: string
+  issued_at?: string
+}
+
 export interface WalkForwardReport {
   strategy_id: string
   universe: string
@@ -89,6 +139,8 @@ export interface WalkForwardReport {
   prob_no_overfit: number | null
   stability_score: number | null
   undefined_metrics?: UndefinedMetric[]
+  /** 泄漏控制自证块：缺省时前端不得把报告当样本外证据。 */
+  leakage_control?: LeakageControl
 }
 
 /** POST /api/walkforward（同步计算；失败由调用方展示错误态）。 */
@@ -117,6 +169,12 @@ export interface BatchConfigRequest {
   wf_train_days?: number
   wf_test_days?: number
   wf_step_days?: number
+  /**
+   * walk-forward 隔离带（V-27.P2）。`run_walk_forward=true` 时两者合计必须
+   * ≥1，缺配置整批 400 —— 不为用户代填默认值。
+   */
+  wf_purge_days?: number
+  wf_embargo_days?: number
 }
 
 export interface BatchRunRequest {
@@ -140,6 +198,8 @@ export interface BatchResult {
   duration_ms: number
   result?: BacktestResultLite
   walk_forward?: WalkForwardReport
+  /** 批量侧不签发测试窗锁 ⇒ 恒为 oos_valid=false / oos_status=unlocked。 */
+  leakage_control?: LeakageControl
   score?: BatchScore
 }
 
