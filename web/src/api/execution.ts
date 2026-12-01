@@ -62,10 +62,11 @@ export interface CreateOrderRequest {
 // ── 闸门链结论（ADR-046 修订 2026-12-01，V-42.P4） ────────────────────
 //
 // `POST /api/execution/orders` 的 **201** 响应 = `trading.OrderResult` 展平 + 一个
-// `risk_chain`。形状取自 core 实现（`cmd/analysis/handlers_execution.go` 的
-// `riskChainReport`、`pkg/risk/gate_order.go` 的 `GateAssessment`）——
-// **core 的 `docs/openapi.yaml` 尚未收录该块**，缺口已登记在 `docs/api-schema.md`
-// 与主台账（openapi 只许有一条真相，不许长期落后于实现）。
+// `risk_chain`。**形状以 core `docs/openapi.yaml` 为唯一真相**：`CreateOrderResponse`
+// （`allOf: OrderResult + { risk_chain?: RiskChainReport }`）、`RiskChainReport`
+// （8 个 required 字段 + 两组枚举 + 门序版本 / 哈希）、`GateAssessment`
+// （required `gate` / `class` / `position` / `status`，`reason` 可选）；
+// core 于 `ba5e94c` 收录，本仓逐字段复核一致。口径见 ADR-046 §5。
 //
 // 三条读法（不写进类型就会被下一轮抹平）：
 //   1. `not_evaluated` 是**第三态**：既不是通过，也不是拒绝；

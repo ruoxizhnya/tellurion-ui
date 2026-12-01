@@ -113,7 +113,7 @@ All files          | 73.32 | 63.61 | 70 | 74.17
 
 ### ② 上下文（实测 2026-12-01）
 
-- **契约形状来自 core 实现，不是 openapi**：`risk_chain` = `preset` / `verdict` / `summary` / `gate_order_version` / `gate_order_hash` / `evaluated` / `not_evaluated` / `gates[]`；`gates[]` 元素 = `gate` / `class` / `position` / `status` / `reason?`。`verdict ∈ {adjudicated, rejected, not_adjudicated}`，`status ∈ {pass, reject, not_evaluated}`。`risk_chain` 是 `omitempty`；422 业务拒绝体也带同形状块。`grep -n "risk_chain" tellurion/docs/openapi.yaml` **零命中**。
+- **契约形状（订正 2026-12-01）**：施工当时只能读 core 实现（`risk_chain` = `preset` / `verdict` / `summary` / `gate_order_version` / `gate_order_hash` / `evaluated` / `not_evaluated` / `gates[]`；`gates[]` 元素 = `gate` / `class` / `position` / `status` / `reason?`；`verdict ∈ {adjudicated, rejected, not_adjudicated}`，`status ∈ {pass, reject, not_evaluated}`；`risk_chain` 是 `omitempty`，422 业务拒绝体也带同形状块）。**同日 core `ba5e94c` 已把该块收录进 `openapi.yaml`（`RiskChainReport` / `GateAssessment` / `CreateOrderResponse`，201 已改指它），故形状以 openapi 为唯一真相**；本仓逐字段复核 `web/src/api/execution.ts` 与 openapi 无差异。
 - **UI 此前零消费**：`web/src` 检索 `risk_chain` 无命中；`createOrder()` 的返回类型是 `OrderResult`，把新字段直接抹掉了。
 - **UI 此前没有下单入口**：`/paper-trading` 是只读四块 + 紧急平仓；`createOrder` 只有 API 层。落点依据 = `docs/design/stitch_quantlab_ux_redesign/ANNOTATIONS.md` §11 在 `/execution` 屏把「下单」标 ✅（设计里已有的落点，不是临时加的入口），同时该屏目标形态仍是「纸交易观测台，不是交易员终端」。
 
@@ -128,7 +128,7 @@ All files          | 73.32 | 63.61 | 70 | 74.17
 
 ### ④ 约束与非目标
 
-不新增路由 / 页面 / 侧栏项（只在既有 `/paper-trading` 页加一块，符合 §11 的 ✅ 落点）；不碰 `tellurion` 仓；不复制 openapi；不在前端计算 `verdict` / `evaluated` / `not_evaluated`；不把 `not_evaluated` 折成布尔或「x/6 通过」。**未覆盖腿**：422 拒绝响应的 `risk_chain` 不渲染（手工单在 `CheckOrder` 层就被拒、链路拒绝今天不可达，属已知偏差）；e2e 未实跑（无栈），不计通过。
+不新增路由 / 页面 / 侧栏项（只在既有 `/paper-trading` 页加一块，符合 §11 的 ✅ 落点）；不碰 `tellurion` 仓；不复制 openapi；不在前端计算 `verdict` / `evaluated` / `not_evaluated`；不把 `not_evaluated` 折成布尔或「x/6 通过」。**未覆盖腿**：422 拒绝响应的 `risk_chain` 不渲染（openapi 已登记该块，但手工单在 `CheckOrder` 层就被拒、链路拒绝今天不可达，属已知偏差）；e2e 未实跑（无栈），不计通过。
 
 ### ⑤ 验收（可机械执行）
 
@@ -171,7 +171,9 @@ npm run test:coverage → EXIT=0
 All files             | 73.32 | 63.61 | 70 | 74.17
 ```
 
-### 跨仓缺口（已另立单）
+### 跨仓缺口（已由 core 收口，2026-12-01）
 
-`CORE-XREPO-RISK-CHAIN-OPENAPI`（主台账 §一「2026-12-01 契约一致性」）：openapi 未收录该块，归 core 补 schema；core 同步后本仓只做类型复核并关闭。
+施工当时拟立的缺口卡 `CORE-XREPO-RISK-CHAIN-OPENAPI`（openapi 未收录 `risk_chain`）**同日撤销**：core `ba5e94c`（当前 HEAD `cdc76ef` 已包含）把该块收录进 `docs/openapi.yaml` —— `CreateOrderResponse`（`allOf: OrderResult + { risk_chain?: RiskChainReport }`，201 已改指它）、`RiskChainReport`（8 个 required：`preset` / `verdict` / `summary` / `gate_order_version` / `gate_order_hash` / `evaluated` / `not_evaluated` / `gates`；两组枚举；`gate_order_hash` 带 `^[0-9a-f]{64}$`）、`GateAssessment`（required `gate` / `class` / `position` / `status`，`reason` 可选），422 拒绝体也登记了该块。
+
+复核结论：本仓 `RiskChainReport` / `GateAssessment` / `CreateOrderResponse` 与 openapi **逐字段一致，无差异**，因此不另立差异单、不改代码；`api-schema.md` 的措辞已改为「形状以 openapi 为唯一真相」。唯一仍未覆盖的是**呈现面**：422 拒绝体里的 `risk_chain` 本仓不渲染（手工单在 `CheckOrder` 层即被拒、链路拒绝今天不可达，见 ④ 未覆盖腿）。
 
