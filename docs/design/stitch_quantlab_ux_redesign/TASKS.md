@@ -1012,6 +1012,22 @@ core SYNC-01 的验收第 1、2 条要防的形状，本任务不能替它绕过
 > 破坏验证：`showEmpty` 改恒 false ⇒ 空态与失败重试两例红，逐字节还原（SHA256 一致）后复绿。
 > **未覆盖**：页面没有显式窗口（`start`/`end`）入口，固定用 core 默认 90 天窗口；参数拼接由 api 用例覆盖。
 
+> **2026-12-01 订正（B-05 状态与「因子读面」所指）**：B-05 **已于 2026-11-30 收口**
+> （`UI-B05-FACTOR-HISTORY-READONLY`，`c536d14` 代码 + `7ba8243` 台账），消费的是
+> core `GET /api/factor-analytics/factors|:factor/returns|:factor/ic`。本文件下方
+> 执行顺序、G9 行与 `AGENTS.md` 里「B-05 挂起 / 卡在等 core 因子读面」都是
+> 2026-11-12 前的**过期陈述**，不再作为派单依据；主台账 `docs/TASKS.md:30` 的 B-05 行已 ✅。
+>
+> **注册读面不是 B-05 的替代，两者字段不重叠**：`GET /api/factor/registrations`
+> 只返回账本 `Discoverable()`（`approved` / `production` → `lifecycle=active`；
+> `rolled_back` → `deprecated`），字段为 `name / version_hash / status /
+> lifecycle / effective_from? / input_fields? / discoverable`，**没有** B-05 的
+> 历史数据（观测数 / 日期区间 / IC / 分位收益）。它刻意看不到「未登记」与
+> 「未批准」（`draft` / `screened` / `validated`）以及 `retired`；`503` =
+> 账本未接线或不可读（**不是「一个可发现因子都没有」**）；`200` + `factors: []` =
+> 没有可发现因子（**不是「未登记」，也不是「未审批」**）。若要展示治理全量
+> 目录，须 core 先提供全量 `Catalog()` 读面并进 openapi，UI 不得自行推断或补字段。
+
 ## B-06 指方向 / 追问 / 标记 三干预（G2/G3/G4）　✅ **2026-11-12 完成**（`efc6cef`，`components/review/InterventionBar.vue`）
 
 1. 三条端点在后端存在并可调用——**2026-11-12 订正：G2/G3/G4 已实现**（agent `cmd/ai/handlers_explore.go:227-231`，契约 `tellurion-agent:docs/api-schema.md` §1.1；core 反代 `openapi.yaml:3926/3942`）。前端接真端点，不再画 disabled。
@@ -1035,7 +1051,7 @@ core SYNC-01 的验收第 1、2 条要防的形状，本任务不能替它绕过
 | G6 | 采纳记录（决定 / 理由 / 概率快照） | B-02 / B-03 + **成功指标测量** | **已落地**：`POST /api/pipeline/adoption` + `GET /api/pipeline/calibration`（`tellurion-agent:docs/api-schema.md` §1.3） |
 | G7 | `/api/explore/*`、`/api/tools/*` 未入 openapi 契约 | B-01~B-06 | **部分已收（2026-11-12）**：core openapi 已以通配收录 `/api/explore`、`/api/explore/{path}`、`/api/tools`、`/api/tools/{path}`（`openapi.yaml:3926/3942/3960/3975`）；契约权威仍在 agent `api-schema.md` |
 | G8 | 行情侧推送 | — | **明确不做**（ODR-066 B3）；sync 作业 SSE 已存在 |
-| **G9** | ~~ai-service 镜像构建失败（`go mod tidy`）~~ **已证伪（2026-11-12）**：ai-service 镜像可构建，本机全栈下 `ai-service` 在 `127.0.0.1:8086` healthy 运行 | ~~整个分组 B~~ 分组 B 的真实前置改为 **G7 契约缺口 + B-05 因子读面缺失 + promote 闸门 a 腿裁决** | **不再是缺口**；分组 B 仍挂起，但理由已换成上面三条 |
+| **G9** | ~~ai-service 镜像构建失败（`go mod tidy`）~~ **已证伪（2026-11-12）**：ai-service 镜像可构建，本机全栈下 `ai-service` 在 `127.0.0.1:8086` healthy 运行 | ~~整个分组 B~~ 分组 B 的真实前置改为 **G7 契约缺口 + B-05 因子读面缺失 + promote 闸门 a 腿裁决**（**B-05 已于 2026-11-30 收口，见上方 2026-12-01 订正**） | **不再是缺口**；分组 B 仍挂起，但理由已换成上面三条 |
 
 ---
 
@@ -1049,7 +1065,7 @@ A-08 → A-09          （两个"整屏重做"，收益最大）
 A-10 → A-11          （补屏与字体）
 A-12 → A-13 → A-14   （2026-11-13 设计细化批：校准 tab / 导航收敛 / 候选卡三要素，三者可并行，无互相依赖；均 ✅ 已收口）
 A-15                 （晨间简报，✅ 前置 A-12/A-13/A-14 已收口，✅ 2026-11-13 收口）
-分组 B               ← B-03 可开工（G6 已落地，接 A-12 的 tab 骨架加第三 tab）；B-05 仍挂起（core 因子读面）
+分组 B               ← B-03 ✅ 2026-11-30；B-05 ✅ 2026-11-30（只读历史腿，消费 /api/factor-analytics/*；「等 core 因子读面」为过期陈述，见上方 2026-12-01 订正）
 ```
 
 ## 更新记录
