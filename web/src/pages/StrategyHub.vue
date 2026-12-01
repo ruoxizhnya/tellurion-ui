@@ -9,6 +9,8 @@
       <code>POST /api/copilot/generate</code>。服务未就绪时任务终态会返回
       <code>llm_failed</code>，页面展示真实原因——不伪造成功态。
     </n-alert>
+    <!-- v2 §4 UI 增量 V1 腿：V1 基线冻结状态（只读，三态显式） -->
+    <ChampionBaselinePanel />
     <n-tabs
       :value="tab"
       type="line"
@@ -37,6 +39,7 @@ import { NAlert, NPageHeader, NTabPane, NTabs } from 'naive-ui'
 import StrategyLab from './StrategyLab.vue'
 import StrategyBuilder from './StrategyBuilder.vue'
 import Copilot from './Copilot.vue'
+import ChampionBaselinePanel from '@/components/strategy/ChampionBaselinePanel.vue'
 import {
   resolveStrategyTab,
   strategyTabLocation,
