@@ -16,6 +16,14 @@
         <n-button type="primary" size="small" :loading="running" @click="$emit('run')">运行</n-button>
       </n-form-item>
     </n-form>
+    <!-- V-40.P2：快速回测同样必须带 locked_params。这一行说明这次运行锁的是
+         哪一版口径；没有档案时直说「会被本地拦下」，而不是让按钮看起来能跑。 -->
+    <n-text v-if="lockSummary" depth="3" class="quick-lock" data-testid="quick-lock">
+      参数锁定：{{ lockSummary }}
+    </n-text>
+    <n-text v-else class="quick-lock quick-lock-missing" data-testid="quick-lock-missing">
+      未设置参数锁定（locked_params）：运行会被本地拦下，请先到回测引擎页「参数锁定」里给出三键口径并保存。
+    </n-text>
     <!-- A-07：三值各有独立形态。判据是 status 本身 —— 有 id、有数字都不构成
          "这次成功"。invalid 必须**警示样式 + 列出 invalid_reasons**，
          failed 必须**不显示指标**（那些字段是零值或垃圾值，摆出来就是伪造观测）。 -->
@@ -86,6 +94,8 @@ const props = defineProps<{
   running: boolean
   strategies: string[]
   quickResult: BacktestResult | null
+  /** 这一版口径档案的一行摘要；空 = 尚未锁定（按钮照点但会被本地拦下）。 */
+  lockSummary?: string
 }>()
 
 const emit = defineEmits<{
@@ -129,6 +139,17 @@ const unknownTag = computed(() => statusTagFor(props.quickResult?.status))
   font-size: 12px;
   color: var(--q-text2);
   min-width: 0;
+}
+
+.quick-lock {
+  display: block;
+  font-size: 12px;
+  margin-top: 8px;
+}
+
+/* 「没锁定」是这一态里唯一会让人白点一次的那句话，用警示色 */
+.quick-lock-missing {
+  color: var(--q-warning);
 }
 
 /* A-07 断言 6：invalid 的原因行走站点给 invalid 定的那个色。

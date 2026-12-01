@@ -20,12 +20,32 @@
       @submit="runBacktest"
     />
 
+    <ParamLockPanel />
+
     <div class="mode-toggle">
       <n-button-group size="tiny">
         <n-button :type="asyncMode ? 'default' : 'primary'" size="tiny" @click="asyncMode = false">同步</n-button>
         <n-button :type="asyncMode ? 'primary' : 'default'" size="tiny" @click="asyncMode = true">异步</n-button>
       </n-button-group>
     </div>
+
+    <!-- V-40.P2：参数锁定的拒绝要按 code 分开读（未锁定 / 不合规 / 改过），
+         drift 还要把键与两个值摆出来 —— 只弹一句 toast 等于把「差在哪」丢了。 -->
+    <n-alert
+      v-if="lockErrorView"
+      type="error"
+      :title="lockErrorView.title"
+      data-testid="lock-error"
+      closable
+      @close="clearLockError"
+    >
+      <div data-testid="lock-error-detail">{{ lockErrorView.detail }}</div>
+      <div v-if="lockErrorView.key" class="lock-drift" data-testid="lock-error-drift">
+        键 <code>{{ lockErrorView.key }}</code>：锁定值
+        <code>{{ lockErrorView.locked }}</code>，本次实际值
+        <code>{{ lockErrorView.actual }}</code>
+      </div>
+    </n-alert>
 
     <BacktestProgress
       v-if="asyncMode && asyncState.status !== 'idle'"
@@ -45,6 +65,13 @@
           <n-tag :type="statusTag.type" size="small" data-testid="result-status-tag">
             {{ statusTag.label }}{{ result.id ? ` · ID: ${result.id}` : ' · 未持久化' }}
           </n-tag>
+          <!-- V-40.P2：这次运行的参数是锁定的，锁的是哪一版口径（档案保存时间） -->
+          <n-tag v-if="runLock" type="info" size="small" :bordered="false" data-testid="run-lock-badge">
+            参数已锁定
+          </n-tag>
+          <n-text v-if="runLock" depth="3" class="run-lock-detail" data-testid="run-lock-detail">
+            {{ runLockSummary }}
+          </n-text>
           <n-text depth="3" style="font-size: 12px">
             <n-checkbox v-model:checked="compareSelected" :disabled="!result.id">
               加入对比
@@ -154,7 +181,17 @@ import MonitorPanel from '@/components/backtest/MonitorPanel.vue'
 import DatasetSnapshotPanel from '@/components/backtest/DatasetSnapshotPanel.vue'
 import BacktestHistory from '@/components/backtest/BacktestHistory.vue'
 import BacktestProgress from '@/components/backtest/BacktestProgress.vue'
+import ParamLockPanel from '@/components/backtest/ParamLockPanel.vue'
 import { useAsyncBacktest } from '@/composables/useAsyncBacktest'
+import { useParamLock } from '@/composables/useParamLock'
+import {
+  lockSummary,
+  missingLockView,
+  parseLockErrorMessage,
+  readLockError,
+  type LockErrorView,
+  type SavedLockProfile,
+} from '@/utils/paramLock'
 
 const route = useRoute()
 const router = useRouter()
@@ -223,6 +260,34 @@ const fromQuickRun = ref(!!route.query.id)
 
 const asyncBacktest = useAsyncBacktest()
 const asyncState = computed(() => asyncBacktest.state.value)
+
+// V-40.P2：参数锁定只认「用户显式保存的口径档案」，没有任何默认值。
+const paramLock = useParamLock()
+const localLockError = ref<LockErrorView | null>(null)
+// 本次运行提交时用的那一版口径（事后改档案不影响对这次运行的说明）
+const runLock = ref<SavedLockProfile | null>(null)
+
+/** 异步失败时 composable 只留了 code + 文案，这里还原成同一份可读结论。 */
+const asyncLockError = computed<LockErrorView | null>(() => {
+  const st = asyncState.value as { errorCode?: string | null; error?: string | null }
+  if (!st.errorCode || !st.error) return null
+  return parseLockErrorMessage(st.errorCode, st.error)
+})
+
+const lockErrorView = computed<LockErrorView | null>(() => localLockError.value ?? asyncLockError.value)
+
+const runLockSummary = computed(() => {
+  const p = runLock.value
+  if (!p) return ''
+  const at = new Date(p.savedAt)
+  const savedAt = Number.isNaN(at.getTime()) ? p.savedAt : at.toLocaleString()
+  return `${lockSummary(p.params)} · 口径档案 ${savedAt}`
+})
+
+function clearLockError() {
+  localLockError.value = null
+}
+
 
 const isRunning = computed(() => btRunning.value || ['pending', 'running'].includes(asyncState.value.status))
 
@@ -350,19 +415,28 @@ onMounted(async () => {
 async function runBacktest() {
   if (isRunning.value) return
   if (!form.stockPool) { message.warning('请输入股票代码'); return }
+  localLockError.value = null
+  // V-40.P2：没有锁定口径就不发请求 —— 缺口在本地讲清楚，不等后端 400 兜底。
+  const profile = paramLock.profile.value
+  if (!profile) {
+    localLockError.value = missingLockView(null)
+    message.warning('未设置参数锁定（locked_params），已拦下：请先在「参数锁定」里给出三键口径')
+    return
+  }
+  runLock.value = profile
   loadError.value = ''
   showTrades.value = false
   result.value = null
   triggerRef(result)
 
   if (asyncMode.value) {
-    runAsyncBacktest()
+    runAsyncBacktest(profile)
   } else {
-    await runSyncBacktest()
+    await runSyncBacktest(profile)
   }
 }
 
-async function runSyncBacktest() {
+async function runSyncBacktest(profile: SavedLockProfile) {
   btRunning.value = true
   loading.value = true
   try {
@@ -374,6 +448,7 @@ async function runSyncBacktest() {
       initial_capital: form.initialCapital,
       commission_rate: form.commissionRate,
       slippage_rate: form.slippageRate,
+      locked_params: profile.params,
     })
     if (!res) {
       throw new Error('回测无响应')
@@ -386,14 +461,22 @@ async function runSyncBacktest() {
     fromQuickRun.value = false
     fetchStockPrices()
   } catch (e: unknown) {
-    message.error('回测失败: ' + (e instanceof Error ? e.message : String(e)))
+    // 锁定类拒绝按 code 单独呈现（drift 带键与两个值）；其余错误照旧 toast。
+    const lockView = readLockError(e)
+    if (lockView) {
+      localLockError.value = lockView
+      result.value = null
+      triggerRef(result)
+    } else {
+      message.error('回测失败: ' + (e instanceof Error ? e.message : String(e)))
+    }
   } finally {
     loading.value = false
     btRunning.value = false
   }
 }
 
-function runAsyncBacktest() {
+function runAsyncBacktest(profile: SavedLockProfile) {
   loading.value = true
   asyncBacktest.submit({
     strategy_id: form.strategy,
@@ -403,6 +486,7 @@ function runAsyncBacktest() {
     initial_capital: form.initialCapital,
     commission_rate: form.commissionRate,
     slippage_rate: form.slippageRate,
+    locked_params: profile.params,
   })
 }
 
@@ -486,4 +570,6 @@ function goCompare() {
 .invalid-reasons { color: var(--q-warning); }
 .empty-state { padding: 60px 0; }
 .mode-toggle { display: flex; justify-content: flex-end; }
+.lock-drift { margin-top: 6px; font-size: 12px; font-variant-numeric: tabular-nums; }
+.run-lock-detail { font-size: 12px; }
 </style>

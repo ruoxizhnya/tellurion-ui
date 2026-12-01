@@ -648,4 +648,15 @@ test.describe('K9: status 三值 — invalid 显式警示（全 stub，不需要
     await expect(page.locator('[data-testid="result-status-tag"]')).toContainText('无效运行');
     await expect(page.locator('[data-testid="result-failed"]')).toHaveCount(0);
   });
+
+  test('参数锁定面板显示已锁定与口径值（V-40.P2：e2e 播种的口径档案）', async ({ page }) => {
+    await navigateToBacktest(page);
+
+    const panel = page.locator('[data-testid="param-lock"]');
+    await expect(panel).toBeVisible();
+    // 锁的是哪一版口径：三键值 + 保存时间都在面板上
+    await expect(panel.locator('[data-testid="lock-tag"]')).toHaveText('已锁定');
+    await expect(panel.locator('[data-testid="lock-values"]')).toContainText('next_open');
+    await expect(panel.locator('[data-testid="lock-saved-at"]')).toContainText('口径档案保存于');
+  });
 });

@@ -1,3 +1,23 @@
+/** 成交时点口径（core `contracts.FillTiming`，wire 取值与 openapi `LockedParams.fill_timing` 同源）。 */
+export type FillTiming = 'next_open' | 'same_close'
+
+/**
+ * V-40.P2（E-V40-1）参数锁定块：声明这次 run 的**测量口径**。
+ *
+ * core 在**执行/提交之前**把它与引擎实际生效值逐项比对（不是跑完再标注）：
+ * 缺块 ⇒ 400 `params_unlocked`；与本次实际值不等 ⇒ 400 `locked_params_drift`；
+ * 未知键/缺项/野口径 ⇒ 400 `locked_params_invalid`。
+ *
+ * 三个键全部必填（契约 `additionalProperties: false`）—— 半套锁定等于没锁。
+ * **前端不得在代码里写死这三个值冒充「已锁定」**：锁定值必须来自用户显式
+ * 选定的口径（见 `utils/paramLock.ts` 的口径档案），否则就是伪造可复现性。
+ */
+export interface LockedParams {
+  fill_timing: FillTiming
+  slippage_rate: number
+  commission_rate: number
+}
+
 export interface BacktestRequest {
   strategy: string
   stock_pool: string[]
@@ -6,6 +26,8 @@ export interface BacktestRequest {
   initial_capital?: number
   commission_rate?: number
   slippage_rate?: number
+  /** 必填：缺这一块 core 直接 400 拒跑，不产出任何产物。 */
+  locked_params: LockedParams
 }
 
 export interface PortfolioPoint {

@@ -1,0 +1,180 @@
+<template>
+  <n-card size="small" title="参数锁定（locked_params）" data-testid="param-lock">
+    <template v-if="profile && !editing">
+      <n-space align="center" justify="space-between" class="lock-current">
+        <n-space align="center" :size="8">
+          <n-tag type="success" size="small" :bordered="false" data-testid="lock-tag">已锁定</n-tag>
+          <n-text data-testid="lock-values">{{ summary }}</n-text>
+        </n-space>
+        <n-space :size="8">
+          <n-button size="tiny" ghost data-testid="lock-edit" @click="startEdit">修改</n-button>
+          <n-button size="tiny" ghost data-testid="lock-clear" @click="clear">清除锁定</n-button>
+        </n-space>
+      </n-space>
+      <n-text depth="3" class="lock-saved" data-testid="lock-saved-at">
+        口径档案保存于 {{ savedAtText }}（这次运行锁的就是这一版）
+      </n-text>
+    </template>
+
+    <template v-else>
+      <div class="lock-grid">
+        <div class="lock-item">
+          <label class="lock-label">成交口径 fill_timing</label>
+          <n-select
+            :value="draft.fillTiming"
+            :options="fillTimingOptions"
+            size="small"
+            placeholder="必选"
+            data-testid="lock-fill-timing"
+            @update:value="(v: FillTiming) => (draft.fillTiming = v)"
+          />
+        </div>
+        <div class="lock-item">
+          <label class="lock-label">滑点 slippage_rate</label>
+          <n-input-number
+            v-model:value="draft.slippage"
+            :min="0"
+            :precision="6"
+            :step="0.0001"
+            size="small"
+            placeholder="必填（0 合法）"
+            data-testid="lock-slippage"
+          />
+        </div>
+        <div class="lock-item">
+          <label class="lock-label">佣金 commission_rate</label>
+          <n-input-number
+            v-model:value="draft.commission"
+            :min="0"
+            :precision="6"
+            :step="0.0001"
+            size="small"
+            placeholder="必填（0 合法）"
+            data-testid="lock-commission"
+          />
+        </div>
+        <div class="lock-item lock-item-btn">
+          <n-button type="primary" size="small" block data-testid="lock-save" @click="save">
+            锁定并保存
+          </n-button>
+        </div>
+      </div>
+      <div v-if="error" class="lock-error" data-testid="lock-missing">{{ error }}</div>
+    </template>
+
+    <n-text depth="3" class="lock-hint">
+      锁的是「测量口径」，不是策略旋钮：core 会在执行/提交之前把它与引擎实际生效值
+      逐项比对（滑点比的是撮合实际用的值，不是配置旋钮；异步腿成交口径恒为默认口径）。
+      三键必须填齐且由你显式给出 —— 页面不代填默认值。锁定值与实际不一致会被拒跑
+      （locked_params_drift），错误会点名键与两个值。
+    </n-text>
+  </n-card>
+</template>
+
+<script setup lang="ts">
+import { computed, reactive, ref } from 'vue'
+import { NButton, NCard, NInputNumber, NSelect, NSpace, NTag, NText } from 'naive-ui'
+import type { FillTiming, LockedParams } from '@/types/api'
+import { useParamLock } from '@/composables/useParamLock'
+import { FILL_TIMING_LABELS, formatRate, missingLockKeys } from '@/utils/paramLock'
+
+const paramLock = useParamLock()
+const profile = computed(() => paramLock.profile.value)
+
+const editing = ref(false)
+const error = ref('')
+const draft = reactive({
+  fillTiming: null as FillTiming | null,
+  slippage: null as number | null,
+  commission: null as number | null,
+})
+
+const fillTimingOptions = (Object.keys(FILL_TIMING_LABELS) as FillTiming[]).map((value) => ({
+  label: FILL_TIMING_LABELS[value],
+  value,
+}))
+
+const summary = computed(() => {
+  const p = profile.value?.params
+  if (!p) return ''
+  return `${FILL_TIMING_LABELS[p.fill_timing]} · 滑点 ${formatRate(p.slippage_rate)} · 佣金 ${formatRate(p.commission_rate)}`
+})
+
+const savedAtText = computed(() => {
+  const at = profile.value?.savedAt
+  if (!at) return ''
+  const date = new Date(at)
+  return Number.isNaN(date.getTime()) ? at : date.toLocaleString()
+})
+
+function startEdit() {
+  error.value = ''
+  const p = profile.value?.params
+  draft.fillTiming = p?.fill_timing ?? null
+  draft.slippage = p?.slippage_rate ?? null
+  draft.commission = p?.commission_rate ?? null
+  editing.value = true
+}
+
+function save() {
+  const candidate: Partial<LockedParams> = {
+    ...(draft.fillTiming ? { fill_timing: draft.fillTiming } : {}),
+    ...(draft.slippage === null ? {} : { slippage_rate: draft.slippage }),
+    ...(draft.commission === null ? {} : { commission_rate: draft.commission }),
+  }
+  const missing = missingLockKeys(candidate)
+  if (missing.length > 0) {
+    error.value = `还不能锁定：缺 ${missing.join(' / ')}。三键必须填齐（滑点/佣金填 0 才是「零成本口径」，留空不算）。`
+    return
+  }
+  paramLock.save(candidate as LockedParams)
+  error.value = ''
+  editing.value = false
+}
+
+function clear() {
+  paramLock.clear()
+  editing.value = false
+  error.value = ''
+  draft.fillTiming = null
+  draft.slippage = null
+  draft.commission = null
+}
+</script>
+
+<style scoped>
+.lock-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+  gap: 12px 16px;
+  align-items: end;
+}
+.lock-item {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.lock-item-btn { min-width: 120px; }
+.lock-label {
+  font-size: 11px;
+  color: var(--q-text3);
+  font-weight: 600;
+  letter-spacing: 0.5px;
+}
+.lock-error {
+  margin-top: 8px;
+  font-size: 12px;
+  color: var(--q-danger-text, var(--q-warning));
+}
+.lock-saved {
+  display: block;
+  margin-top: 6px;
+  font-size: 12px;
+}
+.lock-hint {
+  display: block;
+  margin-top: 10px;
+  font-size: 12px;
+  line-height: 1.6;
+}
+</style>

@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { nextTick } from 'vue'
 import { useAsyncBacktest } from '@/composables/useAsyncBacktest'
+import { ApiError } from '@/api/client'
 
 // CR-28 (ODR-012): useAsyncBacktest is the state machine that drives
 // the async backtest UI. It was untested despite owning three timeouts
@@ -26,6 +27,8 @@ const baseRequest = {
   universe: 'hs300',
   start_date: '2024-01-01',
   end_date: '2024-12-31',
+  // V-40.P2：异步腿同样必须带锁定块（缺了 core 在提交之前就 400）。
+  locked_params: { fill_timing: 'next_open' as const, slippage_rate: 0.001, commission_rate: 0.0003 },
 }
 
 beforeEach(() => {
@@ -60,7 +63,23 @@ describe('useAsyncBacktest — submit', () => {
     await submit(baseRequest)
     expect(state.value.status).toBe('failed')
     expect(state.value.error).toBe('network down')
+    expect(state.value.errorCode).toBeNull()
     expect(state.value.progress).toBe(0)
+  })
+
+  it('V-40.P2：提交被拒时留下 wire code（页面按 code 分读锁定三码）', async () => {
+    mockCreate.mockRejectedValueOnce(
+      new ApiError(400, 'locked_params is required', {
+        code: 'params_unlocked',
+        error: 'locked_params is required',
+      }),
+    )
+
+    const { state, submit } = useAsyncBacktest()
+    await submit(baseRequest)
+    expect(state.value.status).toBe('failed')
+    expect(state.value.errorCode).toBe('params_unlocked')
+    expect(state.value.error).toContain('locked_params is required')
   })
 })
 

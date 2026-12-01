@@ -1,5 +1,5 @@
 import api from './client'
-import type { BacktestRequest, BacktestResult, BacktestJob } from '@/types/api'
+import type { BacktestRequest, BacktestResult, BacktestJob, LockedParams } from '@/types/api'
 
 /**
  * CR-04 (ODR-012): The Go backend `POST /api/backtest` (handlers_backtest.go)
@@ -23,6 +23,11 @@ export interface CreateJobRequest {
   initial_capital?: number
   commission_rate?: number
   slippage_rate?: number
+  /**
+   * V-40.P2：异步腿同样在提交之前过参数锁定闸门 —— 缺这一块 core 回
+   * 400 `params_unlocked` 且不提交任务。来源同同步腿（用户显式口径档案）。
+   */
+  locked_params: LockedParams
 }
 
 export interface JobResponse {

@@ -21,6 +21,7 @@
       :running="quickRunning"
       :strategies="strategiesCache"
       :quick-result="quickResult"
+      :lock-summary="lockSummaryText"
       @run="runQuickBacktest"
       @view-report="(id: string) => router.push({ path: '/backtest', query: { id } })"
     />
@@ -44,7 +45,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, reactive, onMounted, watch } from 'vue'
+import { ref, reactive, computed, onMounted, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { useMessage } from 'naive-ui'
 import { useBacktestStore } from '@/stores/backtest'
@@ -53,6 +54,8 @@ import { readMarketIndex } from '@/utils/marketReadout'
 import { getStrategies } from '@/api/strategy'
 import { runBacktest as apiRunBacktest } from '@/api/backtest'
 import type { Strategy, MarketIndex, BacktestResult } from '@/types/api'
+import { useParamLock } from '@/composables/useParamLock'
+import { lockSummary } from '@/utils/paramLock'
 import MarketMetrics from '@/components/dashboard/MarketMetrics.vue'
 import MorningBriefing from '@/components/dashboard/MorningBriefing.vue'
 import QuickBacktest from '@/components/dashboard/QuickBacktest.vue'
@@ -87,6 +90,16 @@ const quickForm = reactive({
   stock: '600000.SH',
   startDate: '2024-01-01',
   endDate: '2024-03-31',
+})
+
+// V-40.P2：快速回测与回测引擎共用同一份「口径档案」—— 不在这里另编三个默认值。
+const paramLock = useParamLock()
+const lockSummaryText = computed(() => {
+  const p = paramLock.profile.value
+  if (!p) return ''
+  const at = new Date(p.savedAt)
+  const savedAt = Number.isNaN(at.getTime()) ? p.savedAt : at.toLocaleString()
+  return `${lockSummary(p.params)} · 口径档案 ${savedAt}`
 })
 
 onMounted(async () => {
@@ -129,6 +142,15 @@ async function fetchMarketData() {
 
 async function runQuickBacktest() {
   if (!quickForm.stock) return
+  // V-40.P2：没有锁定口径就不发请求，并把「缺什么 / 去哪设」讲清楚。
+  const profile = paramLock.profile.value
+  if (!profile) {
+    message.warning(
+      '未设置参数锁定（locked_params）：缺 fill_timing / slippage_rate / commission_rate，' +
+        '已拦下。请先到回测引擎页「参数锁定」里给出三键口径并保存。',
+    )
+    return
+  }
   quickRunning.value = true
   quickResult.value = null
   try {
@@ -140,6 +162,7 @@ async function runQuickBacktest() {
       initial_capital: 1000000,
       commission_rate: 0.0003,
       slippage_rate: 0.0001,
+      locked_params: profile.params,
     })
     // 这里**不判成功**：只确认响应认得出自己（id 是身份，不是结论）。
     // 成功与否由 status 决定，交给 QuickBacktest 按三值分别渲染 ——

@@ -25,6 +25,7 @@ const holder = vi.hoisted(() => ({
   exportHtml: vi.fn(),
   getStrategies: vi.fn(),
   addToHistory: vi.fn(),
+  asyncSubmit: vi.fn(),
 }))
 
 vi.mock('vue-router', () => ({
@@ -57,14 +58,18 @@ vi.mock('@/composables/useAsyncBacktest', async () => {
   const { ref } = await import('vue')
   return {
     useAsyncBacktest: () => ({
-      state: ref({ status: 'idle', progress: 0, error: null, result: null }),
-      submit: vi.fn(),
+      state: ref({ status: 'idle', progress: 0, error: null, errorCode: null, result: null }),
+      submit: holder.asyncSubmit,
       cancel: vi.fn(),
     }),
   }
 })
 
 import BacktestEngine from './BacktestEngine.vue'
+import { ApiError } from '@/api/client'
+import { useParamLock } from '@/composables/useParamLock'
+
+const LOCK = { fill_timing: 'next_open' as const, slippage_rate: 0.001, commission_rate: 0.0003 }
 
 function makeResult(overrides: Partial<BacktestResult> = {}): BacktestResult {
   return {
@@ -124,6 +129,106 @@ async function runSync(wrapper: ReturnType<typeof mount>) {
   await wrapper.find('[data-testid="form-submit"]').trigger('click')
   await flushPromises()
 }
+
+describe('BacktestEngine.vue — V-40.P2 参数锁定', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    holder.routeQuery = {}
+    holder.getStrategies.mockResolvedValue({ strategies: [] })
+    holder.getOHLCV.mockResolvedValue({})
+    localStorage.clear()
+    useParamLock().clear()
+  })
+
+  it('没有口径档案时本地拦下，不发请求，并点名缺的三键', async () => {
+    holder.apiRun.mockResolvedValue(makeResult())
+    const wrapper = await render()
+    await runSync(wrapper)
+
+    expect(holder.apiRun).not.toHaveBeenCalled()
+    const alert = wrapper.find('[data-testid="lock-error"]')
+    expect(alert.exists()).toBe(true)
+    const detail = wrapper.find('[data-testid="lock-error-detail"]').text()
+    expect(detail).toContain('fill_timing')
+    expect(detail).toContain('slippage_rate')
+    expect(detail).toContain('commission_rate')
+    expect(detail).toContain('未发请求')
+  })
+
+  it('有档案时请求带 locked_params，结果区标明已锁定与口径版本', async () => {
+    useParamLock().save(LOCK)
+    holder.apiRun.mockResolvedValue(makeResult())
+    const wrapper = await render()
+    await runSync(wrapper)
+
+    expect(holder.apiRun).toHaveBeenCalledTimes(1)
+    const req = holder.apiRun.mock.calls[0][0] as { locked_params: typeof LOCK }
+    expect(req.locked_params).toEqual(LOCK)
+    expect(wrapper.find('[data-testid="run-lock-badge"]').text()).toContain('参数已锁定')
+    expect(wrapper.find('[data-testid="run-lock-detail"]').text()).toContain('口径档案')
+    expect(wrapper.find('[data-testid="lock-error"]').exists()).toBe(false)
+  })
+
+  it('异步腿同样带 locked_params（缺了 core 在提交之前就 400）', async () => {
+    useParamLock().save(LOCK)
+    const wrapper = await render()
+    // 默认就是异步模式：直接提交表单
+    await wrapper.find('[data-testid="form-submit"]').trigger('click')
+    await flushPromises()
+
+    expect(holder.asyncSubmit).toHaveBeenCalledTimes(1)
+    const req = holder.asyncSubmit.mock.calls[0][0] as { locked_params: typeof LOCK }
+    expect(req.locked_params).toEqual(LOCK)
+  })
+
+  it('locked_params_drift：点名键与两个值，且不渲染成「回测失败」结果', async () => {
+    useParamLock().save({ ...LOCK, slippage_rate: 0.0001 })
+    holder.apiRun.mockRejectedValue(
+      new ApiError(
+        400,
+        "backtest refused: locked_params.slippage_rate = 0.0001 does not match this run's actual parameter 0.001 — a locked parameter cannot be overridden",
+        {
+          code: 'locked_params_drift',
+          error:
+            "backtest refused: locked_params.slippage_rate = 0.0001 does not match this run's actual parameter 0.001 — a locked parameter cannot be overridden",
+        },
+      ),
+    )
+    const wrapper = await render()
+    await runSync(wrapper)
+
+    const alert = wrapper.find('[data-testid="lock-error"]')
+    expect(alert.text()).toContain('locked_params_drift')
+    const drift = wrapper.find('[data-testid="lock-error-drift"]').text()
+    expect(drift).toContain('slippage_rate')
+    expect(drift).toContain('0.0001')
+    expect(drift).toContain('0.001')
+    expect(wrapper.find('[data-testid="result-failed"]').exists()).toBe(false)
+  })
+
+  it('params_unlocked / locked_params_invalid 各有独立标题', async () => {
+    useParamLock().save(LOCK)
+
+    holder.apiRun.mockRejectedValueOnce(
+      new ApiError(400, 'locked_params is required', { code: 'params_unlocked', error: 'locked_params is required' }),
+    )
+    let wrapper = await render()
+    await runSync(wrapper)
+    expect(wrapper.find('[data-testid="lock-error"]').text()).toContain('params_unlocked')
+
+    holder.apiRun.mockRejectedValueOnce(
+      new ApiError(400, 'locked_params is incomplete: missing [commission_rate]', {
+        code: 'locked_params_invalid',
+        error: 'locked_params is incomplete: missing [commission_rate]',
+      }),
+    )
+    wrapper = await render()
+    await runSync(wrapper)
+    const alert = wrapper.find('[data-testid="lock-error"]')
+    expect(alert.text()).toContain('locked_params_invalid')
+    expect(alert.text()).toContain('commission_rate')
+  })
+})
 
 describe('BacktestEngine.vue — status 三值判据', () => {
   beforeEach(() => {

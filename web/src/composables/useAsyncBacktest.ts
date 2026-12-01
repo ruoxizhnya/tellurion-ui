@@ -5,7 +5,7 @@ import {
   getBacktestReport,
   type JobResponse,
 } from '@/api/backtest'
-import type { BacktestResult } from '@/types/api'
+import type { BacktestResult, LockedParams } from '@/types/api'
 
 export type JobStatus = 'idle' | 'submitting' | 'pending' | 'running' | 'completed' | 'failed' | 'cancelled' | 'timeout'
 
@@ -14,6 +14,14 @@ interface AsyncBacktestState {
   jobId: string | null
   progress: number
   error: string | null
+  /**
+   * 提交被拒时的 wire code（core 的 `{"error","code"}` 体）。
+   *
+   * V-40.P2 起提交阶段会出现三种可分支的拒绝码（`params_unlocked` /
+   * `locked_params_invalid` / `locked_params_drift`）：只留一句 error 文案，
+   * 页面就没法按 code 给出各自的读法（drift 还要点名键与两个值）。
+   */
+  errorCode: string | null
   result: BacktestResult | null
 }
 
@@ -27,6 +35,7 @@ export function useAsyncBacktest() {
     jobId: null,
     progress: 0,
     error: null,
+    errorCode: null,
     result: null,
   })
 
@@ -179,6 +188,7 @@ export function useAsyncBacktest() {
     initial_capital?: number
     commission_rate?: number
     slippage_rate?: number
+    locked_params: LockedParams
   }) {
     reset()
 
@@ -210,6 +220,10 @@ export function useAsyncBacktest() {
       console.error('[AsyncBacktest] Submit error', e)
       state.value.status = 'failed'
       state.value.error = e instanceof Error ? e.message : '提交回测任务失败'
+      // 提交被拒的 code 留在 state 上：页面按 code 分读（drift 要点名键与两值），
+      // 不只是把一句文案塞进进度条。
+      const body = (e as { body?: Record<string, unknown> })?.body
+      state.value.errorCode = typeof body?.code === 'string' ? body.code : null
       state.value.progress = 0
     }
   }
@@ -237,6 +251,7 @@ export function useAsyncBacktest() {
       jobId: null,
       progress: 0,
       error: null,
+      errorCode: null,
       result: null,
     }
     aborted = false

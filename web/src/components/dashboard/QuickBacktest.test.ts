@@ -56,6 +56,31 @@ function mounted(over: Partial<BacktestResult> = {}) {
   })
 }
 
+describe('QuickBacktest — V-40.P2 参数锁定', () => {
+  it('有口径档案时显示锁的是哪一版口径', () => {
+    const w = mount(QuickBacktest, {
+      props: {
+        strategy: 'momentum',
+        stock: '600000.SH',
+        startDate: '2024-01-01',
+        endDate: '2024-06-30',
+        running: false,
+        strategies: ['momentum'],
+        quickResult: null,
+        lockSummary: '次日开盘（next_open） · 滑点 0.001 · 佣金 0.0003 · 口径档案 2026/12/1 10:00:00',
+      },
+    })
+    expect(w.find('[data-testid="quick-lock"]').text()).toContain('next_open')
+    expect(w.find('[data-testid="quick-lock-missing"]').exists()).toBe(false)
+  })
+
+  it('没有档案时直说会被本地拦下，而不是让按钮看起来能跑', () => {
+    const w = mounted()
+    expect(w.find('[data-testid="quick-lock-missing"]').text()).toContain('本地拦下')
+    expect(w.find('[data-testid="quick-lock"]').exists()).toBe(false)
+  })
+})
+
 describe('QuickBacktest — completed', () => {
   it('显示收益与夏普，且不打任何状态标签', () => {
     const w = mounted()
