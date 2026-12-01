@@ -65,7 +65,7 @@ analysis-service（:8085）→ data（:8081）/ ai（:8086）/ core 引擎
 | `/backtest/compare` | `pages/BacktestCompare.vue` | 多策略对比：绩效差异表 + 权益曲线叠加 |
 | `/walkforward` | `pages/WalkForwardBatch.vue` | 走向分析与批量回测（csv 导出后端 501，页面不画） |
 | `/strategy-lab` | `pages/StrategyHub.vue` | 策略库壳：策略库 / 编辑器 / Copilot 三个 tab（旧路径为别名） |
-| `/paper-trading` | `pages/PaperTrading.vue` | 纸交易观测台：订单、持仓、账户、紧急平仓 + 外部信号流 |
+| `/paper-trading` | `pages/PaperTrading.vue` | 纸交易观测台：订单、持仓、账户、紧急平仓 + 外部信号流 + 纸面下单（含闸门链结论） |
 | `/factors` | `pages/FactorCitation.vue` | 因子证据（已退役）：ADR-037 说明页，无查询入口 |
 | `/screener` | `pages/Screener.vue` | 选股与市场：多因子筛选与排名 |
 | `/data-sync` | `pages/DataSync.vue` | 数据管理：作业队列、调度、数据质量、拆分读数 |
@@ -85,7 +85,7 @@ analysis-service（:8085）→ data（:8081）/ ai（:8086）/ core 引擎
 | `/compliance` | `pages/Compliance.vue` | `/api/compliance/*` 9 条 | 适当性 / 异常交易 / 大额日报 / 减持规则；`AbnormalAlert`、`DivestmentRule` 无 JSON tag，按大驼峰建模 |
 | `/system-admin` | `pages/SystemAdmin.vue` | `/api/auth/admin/{users,audit}`、`/api/auth/{status,bootstrap}`、`/api/plugins*` 9 条 | admin 端点 403 原样展示错误态；`User`/`AuditLog` 无 JSON tag，页面只读白名单字段，不渲染 `PasswordHash` |
 | `/walkforward` | `pages/WalkForwardBatch.vue` | `/api/walkforward`、`/api/batch`、`/api/batch/{id}`、`/api/batch/{id}/export/json` | 共 4 条（台账原写 5 条是含两个已退役读端点）；csv 导出后端 501，页面不画 |
-| `/paper-trading` | `pages/PaperTrading.vue` | `/api/execution/{orders, orders/{id}, orders/{id}/cancel, positions, account, emergency-flatten}` + `GET /api/signals` | 纸交易观测台（F16）：四块齐备；信号空流与「读面未接」分开画；页面不出现实盘 / FIX / 低延迟一类文案 |
+| `/paper-trading` | `pages/PaperTrading.vue` | `/api/execution/{orders, orders/{id}, orders/{id}/cancel, positions, account, emergency-flatten}` + `GET /api/signals` | 纸交易观测台（F16）：四块 + 外部信号流 + 纸面下单；信号空流与「读面未接」分开画；下单 201 的 `risk_chain` 由 `RiskChainPanel` 呈现（总体结论独立成条、`not_evaluated` 单独一档、缺席写「读不到」）；页面不出现实盘 / FIX / 低延迟一类文案 |
 | `/review` | `pages/ReviewDesk.vue` | `/api/explore/runs/{id}`、`/api/explore/runs/{id}/{steer,attempts/{seq}/ask,attempts/{seq}/mark}`、`/api/pipeline/adoption`、`/api/review/pending` | 审阅台（B-02）：排序为**前端近似**（高原面积 × 因果强度），页顶 `approx-banner` 显式标注；采纳裁决写 G6 台账（`proposal_id=<run>:<seq>` 幂等） |
 
 ## 4. 三份契约（功能的边界就在这三份文件里）
