@@ -99,6 +99,12 @@
       </n-gi>
     </n-grid>
 
+    <!--
+      纸面下单：把 `POST /api/execution/orders` 的 201 响应（含 `risk_chain`）接到屏幕上。
+      设计侧落点见 ANNOTATIONS §11（该屏「下单」标 ✅）；仍限定「纸面 / Mock」，不出现实盘类字眼。
+    -->
+    <ManualOrderPanel class="order-block" @submitted="loadAll" />
+
     <!-- 紧急平仓：红 + 二次确认 + 独立确认码（F16）。放在页尾，危险操作不占显眼位。 -->
     <EmergencyFlatten @flattened="loadAll" />
   </div>
@@ -122,6 +128,7 @@ import {
   NTag,
 } from 'naive-ui'
 import EmergencyFlatten from '@/components/paper/EmergencyFlatten.vue'
+import ManualOrderPanel from '@/components/paper/ManualOrderPanel.vue'
 import {
   getAccount,
   getPositions,
@@ -259,6 +266,7 @@ onMounted(loadAll)
 
 <style scoped>
 .grid { margin-top: 16px; }
+.order-block { display: block; margin-top: 16px; }
 .hint {
   margin: 10px 0 0;
   font-size: 11px;

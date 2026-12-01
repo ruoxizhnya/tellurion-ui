@@ -1,0 +1,126 @@
+import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { flushPromises, mount } from '@vue/test-utils'
+import ManualOrderPanel from './ManualOrderPanel.vue'
+import * as execApi from '@/api/execution'
+import { ApiError } from '@/api/client'
+
+vi.mock('@/api/execution', () => ({
+  createOrder: vi.fn(),
+}))
+
+const baseOrder = {
+  order_id: 'ord-1',
+  symbol: '600000.SH',
+  status: 'filled',
+  filled_qty: 100,
+  avg_price: 10.5,
+  commission: 5,
+  timestamp: '2026-12-01T09:30:00Z',
+}
+
+const chain = {
+  preset: 'manual_order' as const,
+  verdict: 'not_adjudicated' as const,
+  summary: '本次订单未经任何风控闸门裁决（来源 manual_order：6 道门全部未评估）',
+  gate_order_version: 'gate-order-v1',
+  gate_order_hash: 'ab3784f0c1e2d3a4b5c6d7e8f90123456789abcdef0123456789abcdef012345',
+  evaluated: 0,
+  not_evaluated: 6,
+  gates: [
+    { gate: 'freshness' as const, class: 'veto' as const, position: 0, status: 'not_evaluated' as const, reason: '无预测输入' },
+    { gate: 'breaker' as const, class: 'veto' as const, position: 1, status: 'not_evaluated' as const, reason: '无触发源' },
+    { gate: 'cooldown' as const, class: 'veto' as const, position: 2, status: 'not_evaluated' as const, reason: '无事件源' },
+    { gate: 'turnover' as const, class: 'veto' as const, position: 3, status: 'not_evaluated' as const, reason: '无预算输入' },
+    { gate: 'bounds' as const, class: 'veto' as const, position: 4, status: 'not_evaluated' as const, reason: '无参数包' },
+    { gate: 'liquidity' as const, class: 'clip' as const, position: 5, status: 'not_evaluated' as const, reason: '无 ADT' },
+  ],
+}
+
+function mountPanel() {
+  return mount(ManualOrderPanel)
+}
+
+async function fillAndSubmit(w: ReturnType<typeof mountPanel>) {
+  await w.find('[data-testid="manual-order-symbol"] input').setValue('600000.SH')
+  await w.find('[data-testid="manual-order-quantity"] input').setValue('100')
+  await w.find('[data-testid="manual-order-submit"]').trigger('click')
+  await flushPromises()
+}
+
+describe('ManualOrderPanel — 提交前就说明这条路径没有风控在判', () => {
+  beforeEach(() => {
+    vi.mocked(execApi.createOrder).mockReset()
+  })
+
+  it('未提交时就显示「不会经过任何风控闸门裁决」，不是等结果出来才说', () => {
+    const w = mountPanel()
+
+    const preflight = w.find('[data-testid="manual-order-preflight"]')
+    expect(preflight.exists()).toBe(true)
+    expect(preflight.text()).toContain('不会经过任何风控闸门裁决')
+    expect(preflight.text()).toContain('manual_order')
+    // 未提交时没有任何结论块 —— 不凭空画一个 verdict
+    expect(w.find('[data-testid="risk-chain-verdict"]').exists()).toBe(false)
+    expect(w.find('[data-testid="risk-chain-unavailable"]').exists()).toBe(false)
+  })
+})
+
+describe('ManualOrderPanel — 201 的 risk_chain 原样上屏', () => {
+  beforeEach(() => {
+    vi.mocked(execApi.createOrder).mockReset()
+  })
+
+  it('提交请求体按表单发出，价格未填时不带 price', async () => {
+    vi.mocked(execApi.createOrder).mockResolvedValue({ ...baseOrder, risk_chain: chain })
+    const w = mountPanel()
+
+    await fillAndSubmit(w)
+
+    expect(execApi.createOrder).toHaveBeenCalledWith({
+      symbol: '600000.SH',
+      side: 'long',
+      type: 'market',
+      quantity: 100,
+    })
+    // 写请求不自动重发
+    expect(vi.mocked(execApi.createOrder).mock.calls.length).toBe(1)
+  })
+
+  it('返回带 risk_chain：总体结论与六门未评估同时可见，且结论不在明细里', async () => {
+    vi.mocked(execApi.createOrder).mockResolvedValue({ ...baseOrder, risk_chain: chain })
+    const w = mountPanel()
+
+    await fillAndSubmit(w)
+
+    expect(w.find('[data-testid="manual-order-result"]').text()).toContain('ord-1')
+    expect(w.find('[data-testid="risk-chain-verdict-label"]').text()).toBe('未经任何风控闸门裁决')
+    expect(w.find('[data-testid="risk-chain-summary"]').text()).toContain(
+      '本次订单未经任何风控闸门裁决',
+    )
+    const gates = w.find('[data-testid="risk-chain-gates"]')
+    expect(gates.findAll('[data-gate-status="not-evaluated"]').length).toBe(6)
+    expect(gates.text()).not.toContain('本次订单未经任何风控闸门裁决')
+  })
+
+  it('返回不带 risk_chain：写「读不到」，不当成没有闸门或全部通过', async () => {
+    vi.mocked(execApi.createOrder).mockResolvedValue({ ...baseOrder })
+    const w = mountPanel()
+
+    await fillAndSubmit(w)
+
+    expect(w.find('[data-testid="risk-chain-unavailable"]').exists()).toBe(true)
+    expect(w.find('[data-testid="risk-chain-gates"]').exists()).toBe(false)
+    expect(w.find('[data-testid="manual-order-result"]').text()).not.toContain('已裁决')
+  })
+
+  it('提交失败：显示后端原话，且不渲染任何结论块', async () => {
+    vi.mocked(execApi.createOrder).mockRejectedValue(new ApiError(403, '无权限：需要 trader 角色'))
+    const w = mountPanel()
+
+    await fillAndSubmit(w)
+
+    expect(w.find('[data-testid="manual-order-error"]').text()).toContain('需要 trader 角色')
+    expect(w.find('[data-testid="manual-order-result"]').exists()).toBe(false)
+    expect(w.find('[data-testid="risk-chain-verdict"]').exists()).toBe(false)
+  })
+})

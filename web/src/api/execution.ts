@@ -59,6 +59,71 @@ export interface CreateOrderRequest {
   price?: number
 }
 
+// ── 闸门链结论（ADR-046 修订 2026-12-01，V-42.P4） ────────────────────
+//
+// `POST /api/execution/orders` 的 **201** 响应 = `trading.OrderResult` 展平 + 一个
+// `risk_chain`。形状取自 core 实现（`cmd/analysis/handlers_execution.go` 的
+// `riskChainReport`、`pkg/risk/gate_order.go` 的 `GateAssessment`）——
+// **core 的 `docs/openapi.yaml` 尚未收录该块**，缺口已登记在 `docs/api-schema.md`
+// 与主台账（openapi 只许有一条真相，不许长期落后于实现）。
+//
+// 三条读法（不写进类型就会被下一轮抹平）：
+//   1. `not_evaluated` 是**第三态**：既不是通过，也不是拒绝；
+//   2. `verdict` / `summary` 是 core 给的**总体结论**，前端不得从 `gates` 自己推；
+//   3. `risk_chain` 缺席（core 未接闸门链时 `omitempty` 整个字段消失）= **读不到**，
+//      不是「没有闸门」，更不是「全部通过」。
+
+/** 整链总体结论：空集永远是 `not_adjudicated`，不许折成「通过但未评估」 */
+export type ChainVerdict = 'adjudicated' | 'rejected' | 'not_adjudicated'
+
+/** 单道门在一次裁决里的状态（`not_evaluated` 只有「没判过」这一个意思） */
+export type GateStatus = 'pass' | 'reject' | 'not_evaluated'
+
+/** 闸门标识（顺序单点在 `pkg/risk/gate_order.go`） */
+export type GateName =
+  | 'freshness'
+  | 'breaker'
+  | 'cooldown'
+  | 'turnover'
+  | 'bounds'
+  | 'liquidity'
+
+/** 否决类只能拒，裁剪类只能收紧 */
+export type GateClass = 'veto' | 'clip'
+
+/** 订单来源 = 适用闸门集的键；`manual_order` 今天适用集为空 */
+export type OrderSource = 'strategy_run' | 'manual_order'
+
+export interface GateAssessment {
+  gate: GateName
+  class: GateClass
+  /** 0 基全局序号（顺序身份的一部分） */
+  position: number
+  status: GateStatus
+  /** reject / not_evaluated 时必填：前者是拒绝原因，后者是「为什么不适用」 */
+  reason?: string
+}
+
+export interface RiskChainReport {
+  preset: OrderSource
+  verdict: ChainVerdict
+  summary: string
+  gate_order_version: string
+  gate_order_hash: string
+  evaluated: number
+  not_evaluated: number
+  gates: GateAssessment[]
+}
+
+/**
+ * 201 响应：`trading.OrderResult` 字段展平 + `risk_chain`。
+ *
+ * `risk_chain` 缺失 = 读不到（core 未注入闸门链），调用方必须原样表达这个事实。
+ */
+export interface CreateOrderResponse extends OrderResult {
+  risk_chain?: RiskChainReport
+}
+
 /** 账户摘要：openapi 只声明 `type: object`，不虚构字段，按后端返回的键值渲染 */
 export type AccountSummary = Record<string, unknown>
 
@@ -70,8 +135,8 @@ export function getOrder(id: string): Promise<OrderResult> {
   return api.get<OrderResult>(`/api/execution/orders/${encodeURIComponent(id)}`)
 }
 
-export function createOrder(req: CreateOrderRequest): Promise<OrderResult> {
-  return api.post<OrderResult>('/api/execution/orders', req)
+export function createOrder(req: CreateOrderRequest): Promise<CreateOrderResponse> {
+  return api.post<CreateOrderResponse>('/api/execution/orders', req)
 }
 
 export function cancelOrder(id: string): Promise<{ order_id: string; status: string }> {

@@ -71,6 +71,7 @@ describe('A-09 纸交易观测台', () => {
     vi.mocked(execApi.getPositions).mockReset()
     vi.mocked(execApi.getAccount).mockReset()
     vi.mocked(execApi.listSignals).mockReset()
+    vi.mocked(execApi.createOrder).mockReset()
     // 默认给空流，避免未声明该读面的用例拿到 undefined
     vi.mocked(execApi.listSignals).mockResolvedValue({ signals: [], count: 0, limit: 100 })
   })
@@ -149,5 +150,60 @@ describe('A-09 纸交易观测台', () => {
     expect(w.text()).not.toMatch(/实盘|FIX|Colocation|DMA|TWAP|VWAP|亚毫秒|100 FPS/)
     // 不写死后端不存在的机构布景字段
     expect(w.text()).not.toContain('保证金占用率')
+  })
+
+  it('下单块在页面上：提交后把 201 的 risk_chain 结论接进纸交易页', async () => {
+    okAll()
+    vi.mocked(execApi.createOrder).mockResolvedValue({
+      ...order,
+      risk_chain: {
+        preset: 'manual_order',
+        verdict: 'not_adjudicated',
+        summary: '本次订单未经任何风控闸门裁决（来源 manual_order：6 道门全部未评估）',
+        gate_order_version: 'gate-order-v1',
+        gate_order_hash: 'ab3784',
+        evaluated: 0,
+        not_evaluated: 6,
+        gates: [
+          {
+            gate: 'freshness',
+            class: 'veto',
+            position: 0,
+            status: 'not_evaluated',
+            reason: '无预测输入',
+          },
+        ],
+      },
+    })
+
+    const w = mountPage()
+    await flushPromises()
+
+    expect(w.find('[data-testid="manual-order-panel"]').exists()).toBe(true)
+    await w.find('[data-testid="manual-order-symbol"] input').setValue('600000.SH')
+    await w.find('[data-testid="manual-order-quantity"] input').setValue('100')
+    await w.find('[data-testid="manual-order-submit"]').trigger('click')
+    await flushPromises()
+
+    expect(w.find('[data-testid="risk-chain-verdict-label"]').text()).toBe('未经任何风控闸门裁决')
+    expect(w.find('[data-testid="risk-chain-gate-status-0"]').text()).toBe('未评估')
+    // 提交成功后刷新四块读面（订单/持仓/账户/信号各一次）
+    expect(vi.mocked(execApi.listOrders).mock.calls.length).toBe(2)
+  })
+
+  it('下单响应不带 risk_chain 时写「读不到」，不画成全部通过', async () => {
+    okAll()
+    vi.mocked(execApi.createOrder).mockResolvedValue({ ...order })
+
+    const w = mountPage()
+    await flushPromises()
+
+    await w.find('[data-testid="manual-order-symbol"] input').setValue('600000.SH')
+    await w.find('[data-testid="manual-order-quantity"] input').setValue('100')
+    await w.find('[data-testid="manual-order-submit"]').trigger('click')
+    await flushPromises()
+
+    expect(w.find('[data-testid="risk-chain-unavailable"]').exists()).toBe(true)
+    expect(w.find('[data-testid="risk-chain-gates"]').exists()).toBe(false)
   })
 })
