@@ -104,10 +104,13 @@
         <DetailMetrics :metrics="safeMetrics" />
         <!-- UI-V2-P1A-PROVENANCE-DISPLAY：这次结果是怎么来的（读 core 的血缘读面）。
              只在有持久化 id 时挂载 —— 没有 id 就没有可查的运行；failed 的运行不写留痕。 -->
-        <ProvenancePanel v-if="result.id" :run-id="result.id" />
+        <ProvenancePanel v-if="result.id" :run-id="result.id" @dataset-hash="datasetHash = $event" />
         <!-- W6 前端支撑：run 级监控结论（未评估 / 回退态 / 两窗对照 / 证据入口）。
              同样是独立读面，只有持久化 id 才挂载。 -->
         <MonitorPanel v-if="result.id" :run-id="result.id" />
+        <!-- W6 回退腿：数据集快照的显式回退状态（fallback_state 三态）。
+             hash 来自血缘读面；载荷含完整 bars，用户显式点击才读取。 -->
+        <DatasetSnapshotPanel v-if="result.id && datasetHash" :hash="datasetHash" />
       </template>
     </div>
 
@@ -148,6 +151,7 @@ import TradeTable from '@/components/backtest/TradeTable.vue'
 import DetailMetrics from '@/components/backtest/DetailMetrics.vue'
 import ProvenancePanel from '@/components/backtest/ProvenancePanel.vue'
 import MonitorPanel from '@/components/backtest/MonitorPanel.vue'
+import DatasetSnapshotPanel from '@/components/backtest/DatasetSnapshotPanel.vue'
 import BacktestHistory from '@/components/backtest/BacktestHistory.vue'
 import BacktestProgress from '@/components/backtest/BacktestProgress.vue'
 import { useAsyncBacktest } from '@/composables/useAsyncBacktest'
@@ -162,6 +166,8 @@ const btRunning = ref(false)
 const loadError = ref('')
 const showTrades = ref(true)
 const result = shallowRef<BacktestResult | null>(null)
+// 本次结果的数据集快照 hash：由血缘面板读出后交给快照面板，避免重复请求血缘
+const datasetHash = ref('')
 const asyncMode = ref(true)
 const exporting = ref(false)
 

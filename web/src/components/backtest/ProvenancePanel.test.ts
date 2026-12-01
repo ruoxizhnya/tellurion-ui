@@ -204,4 +204,15 @@ describe('ProvenancePanel — 血缘展示', () => {
     expect(w.find('[data-testid="prov-loading"]').exists()).toBe(false)
     expect(w.find('[data-testid="prov-dataset-hash"]').exists()).toBe(false)
   })
+
+  it('把 dataset hash 交给同级的数据集快照面板（不重复请求血缘）', async () => {
+    const w = await render()
+    expect(w.emitted('dataset-hash')?.[0]).toEqual([DATASET])
+  })
+
+  it('血缘没读到时发空 hash，避免沿用上一次运行的快照状态', async () => {
+    holder.get.mockRejectedValueOnce(new ApiError(503, '服务暂时不可用'))
+    const w = await render()
+    expect(w.emitted('dataset-hash')?.at(-1)).toEqual([''])
+  })
 })

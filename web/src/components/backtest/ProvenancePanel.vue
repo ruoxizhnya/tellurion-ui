@@ -162,6 +162,8 @@ import { statusTagFor } from '@/utils/runStatus'
  *    不能把 503 画成一张字段全空的表 —— 空表会被读成「血缘就是这样」。
  */
 const props = defineProps<{ runId: string | null }>()
+/** 把数据集 hash 交给同级的面板（W6 数据集快照读面），免得第二份重复请求 */
+const emit = defineEmits<{ 'dataset-hash': [hash: string] }>()
 
 const loading = ref(false)
 const prov = ref<RunProvenance | null>(null)
@@ -277,15 +279,18 @@ async function load() {
   if (!id) {
     prov.value = null
     error.value = null
+    emit('dataset-hash', '')
     return
   }
   loading.value = true
   error.value = null
   try {
     prov.value = await getRunProvenance(id)
+    emit('dataset-hash', prov.value.dataset_snapshot_hash || '')
   } catch (e: unknown) {
     prov.value = null
     error.value = e
+    emit('dataset-hash', '')
   } finally {
     loading.value = false
   }
